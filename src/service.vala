@@ -64,6 +64,7 @@ namespace Singularity.Nearby {
         public signal void transfer_started(string transfer_id, string device_id, string name, int64 size, bool incoming);
         public signal void received_files_changed();
         public signal void edge_pushed(string output, string side, double position, double length);
+        public signal void edge_pressing(string device_id, string name, string output, string side, double position, double progress);
         public signal void app_dragged(string device_id, string app_id, string state, string mode, string output, string side, double position);
 
         public string id { owned get { return config.device_id; } }
@@ -176,6 +177,10 @@ namespace Singularity.Nearby {
                 if (devices.has_key(id)) device_changed(id);
             });
             input.pushed.connect((output, side, position, length) => edge_pushed(output, side, position, length));
+            input.pressing.connect((id, output, side, position, progress) => {
+                var d = devices[id];
+                edge_pressing(id, d != null ? d.name : "", output, side, position, progress);
+            });
             input.failed.connect((d, message) => {
                 desktop.send_notification.begin(_("Nearby"), Desktop.APP_ID, _("Cannot Place %s Beside This Screen").printf(d.name), message, {});
             });

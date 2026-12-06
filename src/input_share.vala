@@ -31,6 +31,7 @@ namespace Singularity.Nearby {
 
         public signal void changed(string id);
         public signal void pushed(string output, string side, double position, double length);
+        public signal void pressing(string id, string output, string side, double position, double progress);
         public signal void failed(Device d, string message);
         public signal void window_dragged(string id, string state, string app_id, int pid, string output, string side, double fraction);
 
@@ -290,6 +291,11 @@ namespace Singularity.Nearby {
                 case "pushed":
                     pushed(o.get_string_member_with_default("output", ""), o.get_string_member_with_default("side", ""),
                         o.get_double_member_with_default("position", 0), o.get_double_member_with_default("length", 0));
+                    break;
+                case "pressing":
+                    if (!places.has_key(id)) break;
+                    pressing(id, o.get_string_member_with_default("output", ""), o.get_string_member_with_default("side", ""),
+                        o.get_double_member_with_default("position", 0), o.get_double_member_with_default("progress", 0));
                     break;
                 case "window":
                     if (!places.has_key(id)) break;
