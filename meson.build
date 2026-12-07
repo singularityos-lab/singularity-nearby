@@ -63,6 +63,7 @@ service_sources = core_sources + files(
     'src/net_transport.vala',
     'src/screen.vala',
     'src/app_move.vala',
+    'src/app_audio_carry.vala',
     'src/app_cast.vala',
     'src/input_share.vala',
 )

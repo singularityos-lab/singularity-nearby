@@ -27,6 +27,7 @@ namespace Singularity.Nearby {
         public const string MPRIS_REQUEST = "kdeconnect.mpris.request";
         public const string RUNCOMMAND = "kdeconnect.runcommand";
         public const string RUNCOMMAND_REQUEST = "kdeconnect.runcommand.request";
+        public const string PRESENCE = "sinty.presence";
 
         public const int PROTOCOL_VERSION = 8;
         public const size_t MAX_LINE = 1024 * 1024;

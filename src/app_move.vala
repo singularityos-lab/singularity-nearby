@@ -163,6 +163,8 @@ namespace Singularity.Nearby {
 
         public async void offer(Device d, string transfer, string app_id, Bytes sealed) throws Error {
             var p = new Packet(OFFER).set_string("transfer", transfer).set_string("app", app_id);
+            string audio = AppAudioCarry.export(app_id);
+            if (audio != "") p.set_string("audio", audio);
             p.payload_size = sealed.length;
             var pending = new Pending(d, offer.callback);
             waiting[transfer] = pending;
@@ -234,6 +236,10 @@ namespace Singularity.Nearby {
             pending.callback();
         }
 
+        private static string short_audio(string text) {
+            return text.length > 256 ? "" : text;
+        }
+
         private static string short_message(string text) {
             string clean = text.make_valid().replace("\n", " ").strip();
             return clean.char_count() > 200 ? clean.substring(0, clean.index_of_nth_char(200)) : clean;
@@ -282,6 +288,7 @@ namespace Singularity.Nearby {
                     throw new NearbyError.FAILED(_("The app arrived damaged"));
                 placed = yield place(bundle.get_child_value(3), d.name);
                 yield restore(app_id, state);
+                AppAudioCarry.import(app_id, short_audio(p.get_string("audio", "") ?? ""));
                 answer(d, transfer, true, "");
                 finished(transfer, true, "");
                 arrived(d, app_id);

@@ -33,6 +33,8 @@ namespace Singularity.Nearby {
         private Gee.ArrayList<string> added_addresses = new Gee.ArrayList<string>();
         private string last_clipboard = "";
         private int64 clipboard_time = 0;
+        private bool local_active = true;
+        private int64 local_active_at = 0;
         private ReceivedHistory history;
         private Gee.ArrayList<TransferInfo> transfers = new Gee.ArrayList<TransferInfo>();
         private SintyAi sinty_ai;
@@ -319,7 +321,7 @@ namespace Singularity.Nearby {
             p.set_strv("incomingCapabilities", {
                 Packet.PING, Packet.SHARE, Packet.SHARE_UPDATE, Packet.CLIPBOARD, Packet.CLIPBOARD_CONNECT,
                 Packet.NOTIFICATION, Packet.BATTERY, Packet.BATTERY_REQUEST, Packet.FINDMYPHONE, Packet.SMS_MESSAGES,
-                Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND_REQUEST
+                Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND_REQUEST, Packet.PRESENCE
             });
             p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), SintyAi.INCOMING));
             if (screen != null) p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), screen.incoming()));
@@ -332,7 +334,7 @@ namespace Singularity.Nearby {
                 Packet.PING, Packet.SHARE, Packet.CLIPBOARD, Packet.CLIPBOARD_CONNECT, Packet.NOTIFICATION_REQUEST,
                 Packet.NOTIFICATION_REPLY, Packet.NOTIFICATION_ACTION, Packet.BATTERY, Packet.BATTERY_REQUEST,
                 Packet.FINDMYPHONE, Packet.SMS_REQUEST, Packet.SMS_CONVERSATIONS, Packet.SMS_CONVERSATION,
-                Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND
+                Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND, Packet.PRESENCE
             });
             p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), SintyAi.OUTGOING));
             if (screen != null) p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), screen.outgoing()));
@@ -412,6 +414,7 @@ namespace Singularity.Nearby {
                 foreach (var n in d.notifications.values) desktop.close(n.local_id);
                 d.notifications.clear();
                 d.players.clear();
+                d.in_use = false;
                 if (!d.paired) devices.unset(d.id);
                 notifications_changed(d.id);
                 devices_changed();
@@ -437,6 +440,7 @@ namespace Singularity.Nearby {
                 send(d, new Packet(Packet.CLIPBOARD_CONNECT).set_string("content", last_clipboard).set_int("timestamp", clipboard_time));
             }
             if (d.plugin_enabled("notifications", system)) send(d, new Packet(Packet.NOTIFICATION_REQUEST).set_bool("request", true));
+            send_presence(d);
             if (d.plugin_enabled("mpris", system)) send(d, new Packet(Packet.MPRIS_REQUEST).set_bool("requestPlayerList", true));
             if (d.plugin_enabled("runcommand", system)) send_commands(d);
             if (d.plugin_enabled(SintyAi.PLUGIN, system)) {
@@ -538,6 +542,9 @@ namespace Singularity.Nearby {
                     break;
                 case Packet.BATTERY_REQUEST:
                     if (d.plugin_enabled("battery", system)) send_battery(d);
+                    break;
+                case Packet.PRESENCE:
+                    handle_presence(d, p);
                     break;
                 case Packet.FINDMYPHONE:
                     if (d.plugin_enabled("findmyphone", system)) {
@@ -1392,6 +1399,32 @@ namespace Singularity.Nearby {
             foreach (var d in devices.values) {
                 if (d.reachable && d.plugin_enabled("clipboard", system)) send(d, new Packet(Packet.CLIPBOARD).set_string("content", text));
             }
+        }
+
+        public void set_active(bool active) throws DBusError, IOError {
+            if (active == local_active && local_active_at != 0) return;
+            local_active = active;
+            local_active_at = get_real_time() / 1000;
+            foreach (var d in devices.values) {
+                if (d.reachable && d.paired) send_presence(d);
+            }
+        }
+
+        private void send_presence(Device d) {
+            if (!(Packet.PRESENCE in d.incoming)) return;
+            if (local_active_at == 0) local_active_at = get_real_time() / 1000;
+            send(d, new Packet(Packet.PRESENCE).set_bool("active", local_active).set_int("stamp", local_active_at));
+        }
+
+        private void handle_presence(Device d, Packet p) {
+            bool active = p.get_bool("active", false);
+            int64 now = get_real_time() / 1000;
+            int64 stamp = p.get_int("stamp", now);
+            if (stamp > now + 60000 || stamp <= 0) stamp = now;
+            if (d.in_use == active && d.active_at == stamp) return;
+            d.in_use = active;
+            d.active_at = stamp;
+            device_changed(d.id);
         }
 
         public void set_plugin_enabled(string id, string plugin, bool enabled) throws NearbyError, DBusError, IOError {

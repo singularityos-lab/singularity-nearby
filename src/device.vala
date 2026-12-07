@@ -125,6 +125,8 @@ namespace Singularity.Nearby {
         public uint32 pair_notification { get; set; default = 0; }
         public int battery { get; set; default = -1; }
         public bool charging { get; set; default = false; }
+        public bool in_use { get; set; default = false; }
+        public int64 active_at { get; set; default = 0; }
         public string address { get; set; default = ""; }
         public int64 remote_clipboard_time { get; set; default = 0; }
         public string[] remote_commands { get; set; default = {}; }
@@ -233,6 +235,8 @@ namespace Singularity.Nearby {
             d["verification"] = verification;
             d["battery"] = battery;
             d["charging"] = charging;
+            d["in-use"] = in_use;
+            d["active-at"] = active_at;
             d["address"] = address;
             d["always-allow-files"] = record != null && record.always_allow_files;
             string[] enabled = {};
