@@ -1,4 +1,5 @@
 namespace Singularity.Nearby.BuildConfig {
     public const string SYSCONFDIR = "@SYSCONFDIR@";
     public const string VERSION = "@VERSION@";
+    public const string DEFAULT_RELAY = "@DEFAULT_RELAY@";
 }

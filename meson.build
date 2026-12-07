@@ -14,7 +14,17 @@ soup_dep = dependency('libsoup-3.0')
 gnutls_dep = dependency('gnutls', version: '>= 3.6')
 posix_dep = meson.get_compiler('vala').find_library('posix')
 
+default_relay = get_option('default_relay')
+build_secrets = get_option('build_secrets')
+if build_secrets != '' and import('fs').is_file(build_secrets)
+  secret_relay = run_command(find_program('python3'), files('src/build_relay.py'), build_secrets, check: false)
+  if secret_relay.returncode() == 0 and secret_relay.stdout().strip() != ''
+    default_relay = secret_relay.stdout().strip()
+  endif
+endif
+
 build_conf = configuration_data()
+build_conf.set('DEFAULT_RELAY', default_relay)
 build_conf.set('SYSCONFDIR', get_option('prefix') / get_option('sysconfdir'))
 build_conf.set('VERSION', meson.project_version())
 build_config = configure_file(
@@ -49,13 +59,14 @@ service_sources = core_sources + files(
     'src/service.vala',
     'src/collab.vala',
     'src/relay.vala',
+    'src/net_transport.vala',
     'src/screen.vala',
     'src/app_move.vala',
     'src/app_cast.vala',
     'src/input_share.vala',
 )
 
-executable('singularity-nearby',
+nearby_exe = executable('singularity-nearby',
   service_sources + files('src/main.vala'),
   dependencies: deps,
   link_with: helpers,
@@ -85,6 +96,13 @@ if get_option('autostart')
     install_tag: 'runtime',
   )
 endif
+configure_file(
+  input: 'data/dev.sinty.Nearby.Join.desktop.in',
+  output: 'dev.sinty.Nearby.Join.desktop',
+  configuration: service_conf,
+  install: true,
+  install_dir: get_option('datadir') / 'applications',
+)
 install_data('data/nearby.conf', install_dir: get_option('sysconfdir') / 'singularity')
 install_data('data/nearby.firewall.json', rename: 'nearby.json', install_dir: get_option('datadir') / 'sinty-firewalld' / 'services')
 install_data('data/dev.sinty.Collab1.ini', install_dir: get_option('datadir') / 'singularity' / 'capabilities')
@@ -160,3 +178,12 @@ test('nearby-link', find_program('dbus-run-session'),
   args: ['--', link_test],
   env: ['TMPDIR=' + meson.current_build_dir()],
 )
+
+foreach answer : ['accept', 'decline']
+  test('nearby-collab-internet-' + answer, find_program('python3'),
+    args: [files('tests/collab_internet.py'), nearby_exe, '', answer],
+    env: ['TMPDIR=' + meson.current_build_dir()],
+    timeout: 180,
+    is_parallel: false,
+  )
+endforeach

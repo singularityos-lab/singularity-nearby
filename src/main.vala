@@ -1,7 +1,20 @@
 using Singularity.Nearby;
 
+int open_link(string link) {
+    try {
+        var bus = Bus.get_sync(BusType.SESSION);
+        bus.call_sync("dev.sinty.Nearby", "/dev/sinty/Nearby/Collab", "dev.sinty.Collab1", "OpenLink",
+            new Variant("(s)", link), null, DBusCallFlags.NONE, 15000, null);
+        return 0;
+    } catch (Error e) {
+        printerr("%s\n", e.message);
+        return 1;
+    }
+}
+
 int main(string[] args) {
     Intl.setlocale(LocaleCategory.ALL, "");
+    if (args.length == 3 && args[1] == "--join") return open_link(args[2]);
     var system = SystemConfig.load();
     if (!system.enabled) {
         message("nearby: disabled in %s", system.source ?? "nearby.conf");

@@ -98,6 +98,43 @@ namespace Singularity.Nearby {
                 save();
             }
         }
+        public const string RELAY_OFF = "off";
+
+        public string default_relay {
+            owned get { return system.relay != "" ? system.relay : BuildConfig.DEFAULT_RELAY; }
+        }
+
+        public string relay_setting {
+            owned get { return config.relay; }
+            set {
+                string v = value.strip();
+                if (v != "" && v != RELAY_OFF && !RelayClient.valid_url(v)) return;
+                if (v == config.relay) return;
+                config.relay = v;
+                save();
+                foreach (var r in relays.values) r.stop();
+                relays.clear();
+                refresh_relays();
+                collab.net.relay_changed();
+                relay_changed();
+            }
+        }
+
+        public string relay_address {
+            owned get {
+                if (config.relay == RELAY_OFF) return "";
+                string url = config.relay != "" ? config.relay : default_relay;
+                return RelayClient.valid_url(url) ? url : "";
+            }
+        }
+
+        public signal void relay_changed();
+
+        [DBus (visible = false)]
+        public TlsCertificate own_certificate() throws Error {
+            return Tls.own_certificate(config);
+        }
+
         public bool bluetooth_available { get { return obex.available; } }
         public int port { get { return lan.tcp_port; } }
         public bool run_commands_allowed { get { return system.allow_run_commands; } }
@@ -251,6 +288,7 @@ namespace Singularity.Nearby {
             lan.start();
             input.refresh();
             refresh_relays();
+            collab.net.start();
             lan.set_discoverable(config.discoverable);
             refresh_discovery();
             Timeout.add_seconds(30, () => {
@@ -427,12 +465,12 @@ namespace Singularity.Nearby {
 
         private void refresh_relays() {
             var wanted = new Gee.HashSet<string>();
-            if (system.relay != "") {
+            if (relay_address != "") {
                 foreach (var r in config.trusted.values) {
                     if (r.room_secret == "" || !(SintyAi.PLUGIN in r.enabled_plugins)) continue;
                     wanted.add(r.id);
                     if (relays.has_key(r.id)) continue;
-                    var relay = new RelayClient(r.id, system.relay, r.room_secret);
+                    var relay = new RelayClient(r.id, relay_address, r.room_secret);
                     string id = r.id;
                     relay.stream_ready.connect((stream) => {
                         var rec = config.trusted[id];

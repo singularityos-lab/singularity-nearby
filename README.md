@@ -21,6 +21,29 @@ meson compile -C build
 meson install -C build
 ```
 
+## Relay
+
+Devices and people outside the local network connect through a relay. The
+default is `wss://relay.sinty.dev`; packagers change it with
+`-Ddefault_relay=`, or with a `"relay"` entry in the JSON file named by
+`-Dbuild_secrets=` (the same file that carries the built-in OAuth clients).
+Administrators override it with `Relay=` in `nearby.conf`, and every user can
+pick another relay or turn it off in Settings.
+
+The relay in [`relay/`](relay) is a Cloudflare Worker. It pairs two
+connections per room and forwards their bytes; it cannot read them, because
+both ends run TLS through it and prove they hold the invitation code.
+
+```sh
+cd relay
+npx wrangler deploy
+node test.mjs https://relay.example.org
+```
+
+`tests/collab_internet.py` runs two services against a relay; set
+`NEARBY_TEST_RELAY` (for example to `ws://127.0.0.1:8787` from
+`npx wrangler dev`) to include it in `meson test`.
+
 ## License
 
 GPL-3.0-only - see [LICENSE](LICENSE).

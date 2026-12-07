@@ -9,6 +9,7 @@ namespace Singularity.Nearby {
         public string device_id { get; construct; }
         public string base_url { get; construct; }
         public string room { get; construct; }
+        public string role { get; construct; default = "desktop"; }
 
         public signal void stream_ready(SocketConnection stream);
 
@@ -21,14 +22,24 @@ namespace Singularity.Nearby {
         private int retry = RETRY_MIN;
         private bool stopped = false;
 
-        public RelayClient(string device_id, string base_url, string secret) {
-            Object(device_id: device_id, base_url: base_url, room: room_id(secret));
+        public RelayClient(string device_id, string base_url, string secret, string label = ROOM_LABEL, string role = "desktop") {
+            Object(device_id: device_id, base_url: base_url, room: room_id(secret, label), role: role);
         }
 
-        public static string room_id(string secret) {
+        public static string room_id(string secret, string label = ROOM_LABEL) {
             var h = new Hmac(ChecksumType.SHA256, secret.data);
-            h.update(ROOM_LABEL.data);
+            h.update(label.data);
             return h.get_string();
+        }
+
+        public static bool valid_url(string url) {
+            if (!url.has_prefix("wss://") && !url.has_prefix("ws://")) return false;
+            try {
+                var uri = Uri.parse(url, UriFlags.NONE);
+                return uri.get_host() != null && uri.get_host() != "" && uri.get_query() == null && uri.get_fragment() == null && uri.get_userinfo() == null;
+            } catch (UriError e) {
+                return false;
+            }
         }
 
         public static string http_url(string url) {
@@ -75,7 +86,7 @@ namespace Singularity.Nearby {
 
         private async void connect_ws() {
             if (stopped) return;
-            var msg = new Soup.Message("GET", "%s/v1/room/%s?role=desktop".printf(base_url, room));
+            var msg = new Soup.Message("GET", "%s/v1/room/%s?role=%s".printf(base_url.has_suffix("/") ? base_url.substring(0, base_url.length - 1) : base_url, room, role));
             if (msg == null) {
                 warning("nearby: bad relay address %s", base_url);
                 return;

@@ -1,2 +1,6 @@
 option('autostart', type: 'boolean', value: true,
   description: 'Start the service with the Singularity session through an XDG autostart entry')
+option('default_relay', type: 'string', value: 'wss://relay.sinty.dev',
+  description: 'Relay used to reach devices and people outside the local network when nothing else sets one')
+option('build_secrets', type: 'string', value: '/etc/singularity/oauth-clients.json',
+  description: 'JSON file read at configure time, the same one that carries the built-in OAuth clients; its "relay" entry replaces default_relay')

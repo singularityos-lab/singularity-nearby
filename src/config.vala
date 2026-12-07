@@ -114,6 +114,7 @@ namespace Singularity.Nearby {
         public string device_name { get; set; }
         public bool discoverable { get; set; default = true; }
         public string receive_folder { get; set; default = ""; }
+        public string relay { get; set; default = ""; }
         public string certificate_pem { get; private set; }
         public string private_key_pem { get; private set; }
         public Gee.HashMap<string, DeviceRecord> trusted { get; private set; default = new Gee.HashMap<string, DeviceRecord>(); }
@@ -137,6 +138,7 @@ namespace Singularity.Nearby {
             device_name = has(kf, "Identity", "Name") ? kf.get_string("Identity", "Name") : default_name();
             if (has(kf, "Settings", "Discoverable")) discoverable = kf.get_boolean("Settings", "Discoverable");
             receive_folder = has(kf, "Settings", "ReceiveFolder") ? kf.get_string("Settings", "ReceiveFolder") : default_receive_folder();
+            if (has(kf, "Settings", "Relay")) relay = kf.get_string("Settings", "Relay").strip();
             foreach (string group in kf.get_groups()) {
                 if (!group.has_prefix("Device ")) continue;
                 string id = group.substring(7);
@@ -231,6 +233,7 @@ namespace Singularity.Nearby {
             kf.set_string("Identity", "Name", device_name);
             kf.set_boolean("Settings", "Discoverable", discoverable);
             kf.set_string("Settings", "ReceiveFolder", receive_folder);
+            if (relay != "") kf.set_string("Settings", "Relay", relay);
             string devices_dir = Path.build_filename(dir, "devices");
             DirUtils.create_with_parents(devices_dir, 0700);
             foreach (var r in trusted.values) {

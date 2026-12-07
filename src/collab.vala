@@ -305,6 +305,11 @@ namespace Singularity.Nearby {
         [DBus (visible = false)]
         public LanTransport lan { get; private set; }
 
+        [DBus (visible = false)]
+        public InternetTransport net { get; private set; }
+
+        public signal void links_changed();
+
         public bool enabled {
             get { return _enabled; }
             set {
@@ -322,6 +327,16 @@ namespace Singularity.Nearby {
             state_path = Path.build_filename(dir, "collab.json");
             lan = new LanTransport(service);
             add_transport(lan);
+            net = new InternetTransport(service, dir);
+            add_transport(net);
+            net.links_changed.connect(() => links_changed());
+            net.admitted.connect((person, sid) => {
+                try {
+                    invite(sid, "net:" + person);
+                } catch (Error e) {
+                    warning("collab: %s", e.message);
+                }
+            });
             load();
             load_providers();
             Timeout.add_seconds(5, () => {
@@ -650,13 +665,80 @@ namespace Singularity.Nearby {
             if (s.hosting) {
                 foreach (string peer in s.peers.keys) post_message(peer, m, true);
                 foreach (string peer in s.pending) post_message(peer, m, false);
+                foreach (string peer in s.peers.keys) release_link(peer);
+                foreach (string peer in s.pending) release_link(peer);
+                net.forget_session(s.id);
             } else {
                 post_message(s.host, m, true);
+                release_link(s.host);
             }
             sessions.unset(session);
             schedule_save();
             ended(session);
             sessions_changed();
+        }
+
+        private void release_link(string person) {
+            if (!person.has_prefix("net:")) return;
+            string local = person.substring(4);
+            queue.unset(person);
+            Timeout.add_seconds(3, () => {
+                net.forget_person(local);
+                return Source.REMOVE;
+            });
+        }
+
+        public string create_link(string session) throws CollabError, DBusError, IOError {
+            if (!_enabled) throw new CollabError.DISABLED("collaboration is turned off");
+            var s = sessions[session];
+            if (s == null || !s.hosting) throw new CollabError.NO_SESSION("no such session");
+            try {
+                return net.create_link(s.id, s.title);
+            } catch (Error e) {
+                throw new CollabError.INVALID(e.message);
+            }
+        }
+
+        public void join_link(string link) throws CollabError, DBusError, IOError {
+            if (!_enabled) throw new CollabError.DISABLED("collaboration is turned off");
+            try {
+                net.join_link(link);
+            } catch (Error e) {
+                throw new CollabError.INVALID(e.message);
+            }
+        }
+
+        public void open_link(string link) throws DBusError, IOError {
+            string text = link.strip();
+            if (text.has_prefix("sinty-join:")) text = text.substring(11);
+            try {
+                join_link(text);
+                service.collab_notify(_("Invitation Opened"), _("You join as soon as the person who invited you lets you in."));
+            } catch (CollabError e) {
+                service.collab_notify(_("Could Not Open the Invitation"), e.message);
+            }
+        }
+
+        public HashTable<string, Variant>[] list_links() throws DBusError, IOError {
+            HashTable<string, Variant>[] out = {};
+            foreach (var peer in net.all()) {
+                var d = new HashTable<string, Variant>(str_hash, str_equal);
+                d["id"] = peer.id;
+                d["hosting"] = peer.hosting;
+                d["session"] = peer.session;
+                d["title"] = peer.title;
+                d["name"] = peer.name;
+                d["used"] = peer.pin != "";
+                d["connected"] = peer.open;
+                d["relay"] = peer.relay;
+                if (peer.hosting && peer.pin == "") d["link"] = InternetTransport.link_for(peer.relay, peer.code);
+                out += d;
+            }
+            return out;
+        }
+
+        public void remove_link(string id) throws DBusError, IOError {
+            net.forget_person(id);
         }
 
         public void remove_person(string session, string person) throws CollabError, DBusError, IOError {
@@ -669,6 +751,7 @@ namespace Singularity.Nearby {
             m.set_string_member("t", "end");
             m.set_string_member("session", s.id);
             post_message(person, m, true);
+            release_link(person);
             schedule_save();
             left(session, person, name);
             sessions_changed();
@@ -800,6 +883,7 @@ namespace Singularity.Nearby {
                         schedule_save();
                         ended(sid);
                         sessions_changed();
+                        release_link(person);
                         service.collab_notify(_("Collaboration Ended"), _("%s stopped sharing %s").printf(s.host_name, quoted(s.title)));
                     }
                     break;

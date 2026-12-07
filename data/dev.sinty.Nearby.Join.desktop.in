@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Join with a Link
+Comment=Open a Sinty invitation to work together
+Icon=dev.sinty.Nearby
+Exec=@libexecdir@/singularity-nearby --join %u
+MimeType=x-scheme-handler/sinty-join;
+NoDisplay=true
