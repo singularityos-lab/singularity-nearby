@@ -832,6 +832,7 @@ namespace Singularity.Nearby {
                 case "Page": return _("a web page");
                 case "Folder": return _("a folder");
                 case "Pdf": return _("a PDF");
+                case "Map": return _("a trip plan");
                 default: return _("an item");
             }
         }
