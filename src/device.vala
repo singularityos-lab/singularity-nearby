@@ -128,6 +128,9 @@ namespace Singularity.Nearby {
         public bool in_use { get; set; default = false; }
         public int64 active_at { get; set; default = 0; }
         public string address { get; set; default = ""; }
+        public string owner_hash { get; set; default = ""; }
+        public string visibility { get; set; default = ""; }
+        public string contact_name { get; set; default = ""; }
         public int64 remote_clipboard_time { get; set; default = 0; }
         public string[] remote_commands { get; set; default = {}; }
 
@@ -201,6 +204,17 @@ namespace Singularity.Nearby {
             protocol_version = (int) identity.get_int("protocolVersion", protocol_version);
             incoming = identity.get_strv("incomingCapabilities");
             outgoing = identity.get_strv("outgoingCapabilities");
+            string owner = identity.get_string("sintyOwner", "");
+            owner_hash = Owner.valid_hash(owner) ? owner : "";
+            visibility = identity.get_string("sintyVisibility", "");
+        }
+
+        public bool relayed {
+            get { return link != null && link.relayed; }
+        }
+
+        public bool can_receive {
+            get { return reachable && (paired || visibility == Visibility.CONTACTS || visibility == Visibility.EVERYONE); }
         }
 
         public bool accepts(string packet_type) {
@@ -226,8 +240,11 @@ namespace Singularity.Nearby {
         public HashTable<string, Variant> to_dict(SystemConfig system) {
             var d = new HashTable<string, Variant>(str_hash, str_equal);
             d["id"] = id;
-            d["name"] = name;
+            d["name"] = contact_name != "" && !paired ? contact_name : name;
             d["type"] = device_type;
+            d["relayed"] = relayed;
+            d["can-receive"] = can_receive;
+            d["protocol"] = visibility != "" ? "sinty" : "kdeconnect";
             d["icon"] = icon_for(device_type);
             d["reachable"] = reachable;
             d["paired"] = paired;

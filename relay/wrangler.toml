@@ -6,9 +6,17 @@ compatibility_date = "2026-11-01"
 name = "ROOMS"
 class_name = "Room"
 
+[[durable_objects.bindings]]
+name = "BOXES"
+class_name = "Box"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Box"]
 
 [[routes]]
 pattern = "relay.sinty.dev"

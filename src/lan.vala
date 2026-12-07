@@ -2,7 +2,7 @@ namespace Singularity.Nearby {
 
     public delegate Packet IdentityBuilder();
     public delegate string? TrustLookup(string device_id);
-    public delegate bool AcceptPolicy(string device_id);
+    public delegate bool AcceptPolicy(string device_id, Packet? identity);
 
     public class LanProvider : Object {
         private const int MAX_IDENTITY = 8192;
@@ -17,6 +17,7 @@ namespace Singularity.Nearby {
         private SocketSource? udp_source;
         private TlsCertificate own;
         private IdentityBuilder identity;
+        private IdentityBuilder public_identity;
         private TrustLookup trust;
         private AcceptPolicy accept;
         private Gee.HashSet<string> connecting = new Gee.HashSet<string>();
@@ -24,9 +25,10 @@ namespace Singularity.Nearby {
 
         public signal void link_ready(Link link);
 
-        public LanProvider(UserConfig config, SystemConfig system, owned IdentityBuilder identity, owned TrustLookup trust, owned AcceptPolicy accept) throws Error {
+        public LanProvider(UserConfig config, SystemConfig system, owned IdentityBuilder identity, owned IdentityBuilder public_identity, owned TrustLookup trust, owned AcceptPolicy accept) throws Error {
             Object(config: config, system: system);
             this.identity = (owned) identity;
+            this.public_identity = (owned) public_identity;
             this.trust = (owned) trust;
             this.accept = (owned) accept;
             own = Tls.own_certificate(config);
@@ -70,7 +72,7 @@ namespace Singularity.Nearby {
                 mdns.device_name = config.device_name;
                 mdns.device_type = system.resolved_device_type();
                 mdns.tcp_port = tcp_port;
-                mdns.found.connect((address, port, id, protocol) => discovered(address, port, id, protocol));
+                mdns.found.connect((address, port, id, protocol) => discovered(address, port, id, protocol, null));
                 if (!mdns.start()) mdns = null;
             }
         }
@@ -89,7 +91,7 @@ namespace Singularity.Nearby {
         }
 
         public void broadcast(bool discoverable, string[] unicast) {
-            var packet = identity();
+            var packet = public_identity();
             packet.set_int("tcpPort", tcp_port);
             uint8[] data = packet.serialize().data;
             if (discoverable && system.broadcast) {
@@ -156,16 +158,16 @@ namespace Singularity.Nearby {
             if (packet.packet_type != Packet.IDENTITY) return;
             string? id = packet.get_string("deviceId");
             if (!Packet.valid_device_id(id) || id == config.device_id) return;
-            discovered(sender.address, (int) packet.get_int("tcpPort", 0), id, (int) packet.get_int("protocolVersion", 0));
+            discovered(sender.address, (int) packet.get_int("tcpPort", 0), id, (int) packet.get_int("protocolVersion", 0), packet);
         }
 
-        public void discovered(InetAddress address, int port, string device_id, int protocol) {
+        public void discovered(InetAddress address, int port, string device_id, int protocol, Packet? seen) {
             if (protocol < Packet.PROTOCOL_VERSION) {
                 debug("nearby: ignoring %s, protocol %d is too old", device_id, protocol);
                 return;
             }
             if (port < system.tcp_port_min || port > system.tcp_port_max) return;
-            if (!accept(device_id)) return;
+            if (!accept(device_id, seen)) return;
             if (connecting.contains(device_id)) return;
             var current = links[device_id];
             if (current != null && current.open && current.address.equal(address)) return;
@@ -179,7 +181,7 @@ namespace Singularity.Nearby {
                 client.timeout = 10;
                 var socket = yield client.connect_async(new InetSocketAddress(address, (uint16) port), null);
                 set_keepalive(socket);
-                var hello = identity();
+                var hello = public_identity();
                 hello.set_string("targetDeviceId", device_id);
                 hello.set_int("targetProtocolVersion", protocol);
                 hello.set_int("tcpPort", tcp_port);
@@ -223,7 +225,7 @@ namespace Singularity.Nearby {
                 if (target != null && target != config.device_id) throw new IOError.INVALID_DATA("meant for another device");
                 int protocol = (int) packet.get_int("protocolVersion", 0);
                 if (protocol < Packet.PROTOCOL_VERSION) throw new IOError.NOT_SUPPORTED("protocol %d is too old", protocol);
-                if (!accept(device_id)) throw new IOError.PERMISSION_DENIED("not accepting unknown devices");
+                if (!accept(device_id, packet)) throw new IOError.PERMISSION_DENIED("not accepting unknown devices");
                 if (reader.get_available() > 0) throw new IOError.INVALID_DATA("data before the TLS handshake");
                 string? trusted = trust(device_id);
                 var tls = yield Tls.handshake(socket, false, own, trusted, null);
@@ -237,11 +239,11 @@ namespace Singularity.Nearby {
             }
         }
 
-        public async void relayed(SocketConnection stream, string device_id, int protocol) {
+        public async void relayed(SocketConnection stream, string device_id, int protocol, bool as_server = false) {
             string? trusted = trust(device_id);
             try {
                 if (trusted == null) throw new IOError.PERMISSION_DENIED("only paired devices come through the relay");
-                var tls = yield Tls.handshake(stream, false, own, trusted, null);
+                var tls = yield Tls.handshake(stream, as_server, own, trusted, null);
                 yield finish(tls, new InetAddress.any(SocketFamily.IPV4), device_id, protocol, true);
             } catch (Error e) {
                 debug("nearby: relayed connection from %s refused: %s", device_id, e.message);

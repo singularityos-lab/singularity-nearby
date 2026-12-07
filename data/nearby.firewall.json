@@ -1,1 +1,1 @@
-{"label": "Nearby", "ports": "1714-1764/tcp,1714-1764/udp"}
+{"label": "Nearby", "ports": "1714-1765/tcp,1714-1764/udp,53317/tcp,53317/udp,5353/udp"}

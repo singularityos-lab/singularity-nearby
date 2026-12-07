@@ -14,7 +14,7 @@ namespace Singularity.Nearby {
     }
 
     [DBus (name = "dev.sinty.Nearby1")]
-    public class Service : Object {
+    public class Service : Object, ForeignHost {
         public const int PAIR_TIMEOUT = 30;
         public const int IDLE_LINK = 120;
         public const int64 ALLOWED_CLOCK_SKEW = 1800;
@@ -48,6 +48,14 @@ namespace Singularity.Nearby {
         private uint drag_serial = 0;
         private InputShare input;
         private Gee.HashMap<string, RelayClient> relays = new Gee.HashMap<string, RelayClient>();
+        private Visibility visibility;
+        private Owner owner;
+        private Bond bond;
+        private Gee.ArrayList<ForeignProtocol> protocols = new Gee.ArrayList<ForeignProtocol>();
+        private Gee.HashMap<string, ForeignPeer> foreign = new Gee.HashMap<string, ForeignPeer>();
+        private Gee.HashMap<string, IncomingOffer> offers = new Gee.HashMap<string, IncomingOffer>();
+        private Gee.HashMap<string, RelayClient> bonds = new Gee.HashMap<string, RelayClient>();
+        private ClipBox? clipbox = null;
 
         [DBus (visible = false)]
         public Collab collab { get; private set; }
@@ -82,14 +90,51 @@ namespace Singularity.Nearby {
             }
         }
         public bool discoverable {
-            get { return config.discoverable; }
+            get { return visibility.contacts; }
             set {
-                if (value == config.discoverable) return;
-                config.discoverable = value;
-                save();
-                lan.set_discoverable(value);
-                if (value) refresh_discovery();
+                if (value == visibility.contacts) return;
+                visibility.set_mode(value ? Visibility.EVERYONE : Visibility.DEVICES);
             }
+        }
+
+        public string visibility_mode {
+            owned get { return visibility.mode; }
+        }
+
+        public int64 visible_until {
+            get { return visibility.everyone_until; }
+        }
+
+        public bool signed_in {
+            get { return owner.hash != ""; }
+        }
+
+        public bool account_clipboard {
+            get { return config.account_clipboard; }
+            set {
+                if (value == config.account_clipboard) return;
+                config.account_clipboard = value;
+                save();
+                refresh_clipbox();
+            }
+        }
+
+        public int clipboard_minutes {
+            get { return config.clipboard_minutes; }
+            set {
+                int v = value.clamp(1, 24 * 60);
+                if (v == config.clipboard_minutes) return;
+                config.clipboard_minutes = v;
+                save();
+            }
+        }
+
+        public bool clipboard_synced {
+            get { return clipbox != null && clipbox.connected; }
+        }
+
+        public void set_visibility(string mode) throws NearbyError, DBusError, IOError {
+            if (!visibility.set_mode(mode)) throw new NearbyError.FAILED(_("Unknown visibility %s").printf(mode));
         }
         public string receive_folder {
             owned get { return config.receive_folder; }
@@ -176,17 +221,33 @@ namespace Singularity.Nearby {
                 devices[r.id] = d;
             }
 
-            lan = new LanProvider(config, system, build_identity, (id) => {
+            visibility = new Visibility(config);
+            owner = new Owner(Environment.get_variable("SINGULARITY_NEARBY_CONTACTS") ?? Owner.default_contacts_dir());
+            lan = new LanProvider(config, system, build_identity, build_public_identity, (id) => {
                 var r = config.trusted[id];
                 return r != null ? r.certificate : null;
-            }, (id) => {
+            }, (id, seen) => {
                 if (config.trusted.has_key(id)) return true;
-                if (!config.discoverable) return false;
+                if (!visibility.contacts) return false;
                 int unpaired = 0;
                 foreach (var d in devices.values) if (!d.paired && d.reachable) unpaired++;
-                return unpaired < MAX_UNPAIRED;
+                if (unpaired >= MAX_UNPAIRED) return false;
+                if (visibility.everyone) return true;
+                return seen != null && owner.is_contact(seen.get_string("sintyOwner", ""));
             });
             lan.link_ready.connect(on_link);
+            bond = new Bond(this, (d, p) => send(d, p));
+            visibility.changed.connect(on_visibility_changed);
+            owner.changed.connect(() => {
+                refresh_discovery();
+                refresh_clipbox();
+                notify_property("signed-in");
+                foreach (var d in devices.values) {
+                    if (!d.paired && d.owner_hash != "") d.contact_name = owner.contact_name(d.owner_hash) ?? "";
+                    if (d.reachable && d.paired && !d.relayed) share_bond(d);
+                }
+                devices_changed();
+            });
             collab = new Collab(this, config.dir);
             sinty_ai = new SintyAi((d, p) => send(d, p), Environment.get_variable("SINTY_BINARY") ?? "/usr/bin/sinty",
                 Path.build_filename(Environment.get_user_state_dir(), "sinty-agent", "conversations"));
@@ -287,16 +348,32 @@ namespace Singularity.Nearby {
 
         [DBus (visible = false)]
         public void start() throws Error {
+            visibility.start();
+            owner.start();
             lan.start();
+            if (lan.mdns != null) lan.mdns.device_name = public_name();
             input.refresh();
             refresh_relays();
+            refresh_bonds();
+            refresh_clipbox();
             collab.net.start();
-            lan.set_discoverable(config.discoverable);
+            lan.set_discoverable(visibility.contacts);
+            start_protocols();
             refresh_discovery();
+            Timeout.add_seconds(20, () => {
+                bool gone = false;
+                foreach (var key in foreign.keys.to_array()) {
+                    if (!foreign[key].stale) continue;
+                    foreign.unset(key);
+                    gone = true;
+                }
+                if (gone) devices_changed();
+                return Source.CONTINUE;
+            });
             Timeout.add_seconds(30, () => {
                 bool paired = false;
                 foreach (var d in devices.values) if (d.paired) paired = true;
-                if (config.discoverable || paired) refresh_discovery();
+                if (visibility.contacts || paired) refresh_discovery();
                 return Source.CONTINUE;
             });
             NetworkMonitor.get_default().network_changed.connect((available) => {
@@ -312,10 +389,22 @@ namespace Singularity.Nearby {
             }
         }
 
+        private string public_name() {
+            return visibility.everyone || !visibility.contacts ? config.device_name : _("Sinty Device");
+        }
+
+        private Packet build_public_identity() {
+            var p = build_identity();
+            p.set_string("deviceName", public_name());
+            return p;
+        }
+
         private Packet build_identity() {
             var p = new Packet(Packet.IDENTITY);
             p.set_string("deviceId", config.device_id);
             p.set_string("deviceName", config.device_name);
+            p.set_string("sintyVisibility", visibility != null ? visibility.mode : Visibility.CONTACTS);
+            if (owner != null && owner.hash != "") p.set_string("sintyOwner", owner.hash);
             p.set_string("deviceType", system.resolved_device_type());
             p.set_int("protocolVersion", Packet.PROTOCOL_VERSION);
             p.set_strv("incomingCapabilities", {
@@ -324,6 +413,7 @@ namespace Singularity.Nearby {
                 Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND_REQUEST, Packet.PRESENCE
             });
             p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), SintyAi.INCOMING));
+            p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), Bond.CAPABILITIES));
             if (screen != null) p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), screen.incoming()));
             if (app_move != null) p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), app_move.capabilities()));
             if (app_cast != null) p.set_strv("incomingCapabilities", append_all(p.get_strv("incomingCapabilities"), app_cast.capabilities()));
@@ -337,6 +427,7 @@ namespace Singularity.Nearby {
                 Packet.MPRIS, Packet.MPRIS_REQUEST, Packet.RUNCOMMAND, Packet.PRESENCE
             });
             p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), SintyAi.OUTGOING));
+            p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), Bond.CAPABILITIES));
             if (screen != null) p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), screen.outgoing()));
             if (app_move != null) p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), app_move.capabilities()));
             if (app_cast != null) p.set_strv("outgoingCapabilities", append_all(p.get_strv("outgoingCapabilities"), app_cast.capabilities()));
@@ -376,7 +467,7 @@ namespace Singularity.Nearby {
                 if (!d.paired || d.address == "") continue;
                 if (!d.reachable || now - d.link.last_activity > IDLE_LINK * TimeSpan.SECOND) unicast += d.address;
             }
-            lan.broadcast(config.discoverable, unicast);
+            lan.broadcast(visibility.contacts, unicast);
         }
 
         internal void on_link(Link link) {
@@ -385,13 +476,27 @@ namespace Singularity.Nearby {
                 d = new Device(link.device_id);
                 devices[link.device_id] = d;
             }
+            if (link.relayed && d.link != null && d.link != link && !d.link.relayed && d.link.open) {
+                link.close();
+                return;
+            }
             if (d.link != null && d.link != link) {
                 var old = d.link;
                 d.link = null;
                 old.close();
             }
             d.apply_identity(link.identity);
+            if (!d.paired && d.visibility == Visibility.CONTACTS && !visibility.everyone && !owner.is_contact(d.owner_hash)) {
+                link.close();
+                if (!d.paired) devices.unset(d.id);
+                return;
+            }
+            d.contact_name = !d.paired && d.owner_hash != "" ? (owner.contact_name(d.owner_hash) ?? "") : "";
             d.link = link;
+            if (d.record != null && d.owner_hash != "" && d.record.owner_hash != d.owner_hash) {
+                d.record.owner_hash = d.owner_hash;
+                save();
+            }
             if (!link.relayed) d.address = link.address.to_string();
             if (d.record != null && !link.relayed) {
                 d.record.name = d.name;
@@ -408,6 +513,7 @@ namespace Singularity.Nearby {
                 link.disconnect(closed_handler);
                 if (d.link != link) return;
                 d.link = null;
+                bond.forget(d);
                 app_move.forget(d);
                 app_cast.forget(d);
                 if (d.pair_state == PairState.REQUESTED || d.pair_state == PairState.INCOMING) end_pairing(d, PairState.NONE);
@@ -416,18 +522,25 @@ namespace Singularity.Nearby {
                 d.players.clear();
                 d.in_use = false;
                 if (!d.paired) devices.unset(d.id);
+                if (d.paired) refresh_bonds();
                 notifications_changed(d.id);
                 devices_changed();
                 collab.people_changed();
             });
             if (d.paired) on_connected(d);
+            if (d.paired) refresh_bonds();
             devices_changed();
-            if (d.paired) collab.lan_connected(d.id);
+            if (d.paired && !link.relayed) collab.lan_connected(d.id);
+        }
+
+        private static bool relay_allows(Packet p) {
+            if (p.packet_type.has_prefix(SintyAi.PREFIX) || p.packet_type.has_prefix(Bond.PREFIX)) return true;
+            return p.packet_type == Packet.SHARE && !p.has_payload && !p.has("filename");
         }
 
         private void send(Device d, Packet p) {
             if (d.link == null) return;
-            if (d.link.relayed && !p.packet_type.has_prefix(SintyAi.PREFIX)) return;
+            if (d.link.relayed && !relay_allows(p)) return;
             d.link.send(p);
         }
 
@@ -447,6 +560,281 @@ namespace Singularity.Nearby {
                 if (!d.link.relayed) share_room(d);
                 sinty_ai.connected(d);
             }
+            if (!d.link.relayed) share_bond(d);
+            share_clipboard_key(d);
+        }
+
+        private bool is_own(Device d) {
+            return d.paired && owner.hash != "" && d.owner_hash == owner.hash;
+        }
+
+        private static string random_secret() throws Error {
+            return Base64.encode(NearbyCrypto.random(32).get_data());
+        }
+
+        private void share_bond(Device d) {
+            if (d.record == null || !Bond.supported_by(d.incoming)) return;
+            if (strcmp(config.device_id, d.id) > 0) return;
+            if (d.record.bond_secret == "") {
+                try {
+                    d.record.bond_secret = random_secret();
+                } catch (Error e) {
+                    warning("nearby: no randomness for the bond: %s", e.message);
+                    return;
+                }
+                save();
+            }
+            send(d, new Packet(Bond.ROOM).set_string("secret", d.record.bond_secret));
+        }
+
+        private void share_clipboard_key(Device d) {
+            if (!is_own(d) || !Bond.supported_by(d.incoming)) return;
+            if (config.clipboard_key == "") {
+                try {
+                    config.clipboard_key = random_secret();
+                } catch (Error e) {
+                    return;
+                }
+                config.clipboard_key_created = get_real_time() / 1000;
+                save();
+                refresh_clipbox();
+            }
+            send(d, new Packet(Bond.CLIPKEY).set_string("key", config.clipboard_key).set_int("created", config.clipboard_key_created));
+        }
+
+        private void handle_bond_control(Device d, Packet p) {
+            if (p.packet_type == Bond.ROOM) {
+                string secret = p.get_string("secret", "");
+                if (d.record == null || Base64.decode(secret).length != 32 || strcmp(d.id, config.device_id) > 0) return;
+                if (secret == d.record.bond_secret) return;
+                d.record.bond_secret = secret;
+                save();
+                refresh_bonds();
+                return;
+            }
+            if (p.packet_type == Bond.CLIPKEY) {
+                if (!is_own(d)) return;
+                string key = p.get_string("key", "");
+                int64 created = p.get_int("created", 0);
+                if (ClipBox.decode_key(key) == null || created <= 0) return;
+                bool adopt = config.clipboard_key == "" || created < config.clipboard_key_created
+                    || (created == config.clipboard_key_created && strcmp(key, config.clipboard_key) < 0);
+                if (!adopt) {
+                    if (key != config.clipboard_key) share_clipboard_key(d);
+                    return;
+                }
+                config.clipboard_key = key;
+                config.clipboard_key_created = created;
+                save();
+                refresh_clipbox();
+                foreach (var other in devices.values) if (other != d && other.reachable) share_clipboard_key(other);
+                return;
+            }
+            bond.handle(d, p);
+        }
+
+        private void refresh_bonds() {
+            var wanted = new Gee.HashSet<string>();
+            if (relay_address != "") {
+                foreach (var r in config.trusted.values) {
+                    if (r.bond_secret == "") continue;
+                    var d = devices[r.id];
+                    if (d != null && d.reachable && !d.relayed) continue;
+                    wanted.add(r.id);
+                    if (bonds.has_key(r.id)) continue;
+                    var relay = new RelayClient(r.id, relay_address, r.bond_secret, Bond.ROOM_LABEL, "bond");
+                    string id = r.id;
+                    relay.stream_ready.connect((stream) => {
+                        var rec = config.trusted[id];
+                        if (rec == null) return;
+                        lan.relayed.begin(stream, id, rec.protocol_version, strcmp(config.device_id, id) < 0);
+                    });
+                    bonds[r.id] = relay;
+                    relay.start();
+                }
+            }
+            foreach (var id in bonds.keys.to_array()) {
+                if (wanted.contains(id)) continue;
+                bonds[id].stop();
+                bonds.unset(id);
+            }
+        }
+
+        private void refresh_clipbox() {
+            var key = ClipBox.decode_key(config.clipboard_key);
+            bool want = config.account_clipboard && key != null && relay_address != "" && owner.hash != "";
+            if (clipbox != null && (!want || clipbox.base_url != relay_address || clipbox.key.compare(key) != 0)) {
+                clipbox.stop();
+                clipbox = null;
+            }
+            if (want && clipbox == null) {
+                clipbox = new ClipBox(relay_address, key, config.device_id);
+                clipbox.received.connect((text, from, stamp) => {
+                    if (text == last_clipboard) return;
+                    last_clipboard = text;
+                    clipboard_time = stamp;
+                    clipboard_received(text, "account");
+                });
+                clipbox.notify["connected"].connect(() => notify_property("clipboard-synced"));
+                clipbox.start();
+            }
+            notify_property("clipboard-synced");
+        }
+
+        private void on_visibility_changed() {
+            if (lan.mdns != null) lan.mdns.device_name = public_name();
+            lan.set_discoverable(visibility.contacts);
+            foreach (var p in protocols) p.visibility_changed();
+            if (!visibility.everyone) {
+                foreach (var key in offers.keys.to_array()) {
+                    var o = offers[key];
+                    if (o.protocol != "bond" && o.decision == Decision.UNDECIDED) o.decide(false);
+                }
+            }
+            notify_property("visibility-mode");
+            notify_property("visible-until");
+            notify_property("discoverable");
+            refresh_discovery();
+            devices_changed();
+        }
+
+        private void start_protocols() {
+            TlsCertificate cert;
+            try {
+                cert = Tls.own_certificate(config);
+            } catch (Error e) {
+                warning("nearby: no certificate for other protocols: %s", e.message);
+                return;
+            }
+            if ("localsend" in system.protocols) {
+                var ls = new LocalSend(this, cert, system.localsend_port, system.localsend_group);
+                if (ls.start()) protocols.add(ls);
+            }
+            if ("quickshare" in system.protocols) {
+                var qs = new QuickShare(this, system.quickshare_port);
+                if (qs.start()) protocols.add(qs);
+            }
+        }
+
+        private ForeignProtocol? protocol_of(ForeignPeer peer) {
+            foreach (var p in protocols) if (p.id == peer.protocol) return p;
+            return null;
+        }
+
+        [DBus (visible = false)]
+        public string own_name() {
+            return config.device_name;
+        }
+
+        [DBus (visible = false)]
+        public string own_type() {
+            return system.resolved_device_type();
+        }
+
+        [DBus (visible = false)]
+        public string own_id() {
+            return config.device_id;
+        }
+
+        [DBus (visible = false)]
+        public bool visible_to_everyone() {
+            return visibility.everyone;
+        }
+
+        [DBus (visible = false)]
+        public void peer_seen(ForeignPeer peer) {
+            bool fresh = !foreign.has_key(peer.id);
+            foreign[peer.id] = peer;
+            if (fresh) devices_changed();
+            else device_changed(peer.id);
+        }
+
+        [DBus (visible = false)]
+        public void offer(IncomingOffer o) {
+            if ((o.protocol != "bond" && !visibility.everyone) || !visibility.own_devices) {
+                o.decide(false);
+                return;
+            }
+            offers[o.id] = o;
+            foreach (var f in o.files) {
+                var info = track(f.id, o.device_id, f.filename, f.size, true);
+                info.batch = o.id;
+                info.state = "waiting";
+                transfer_started(f.id, o.device_id, f.filename, f.size, true);
+            }
+            string summary = o.summary();
+            transfer_requested(o.id, o.device_id, summary, o.total_size);
+            string detail = o.files.size > 0 && o.total_size > 0 ? "%s, %s".printf(summary, format_size(o.total_size)) : summary;
+            if (o.pin != "") detail = _("%s\nCode %s").printf(detail, o.pin);
+            string title = o.files.size > 0 ? _("%s Wants to Send You Files").printf(o.sender) : _("%s Wants to Send You Text").printf(o.sender);
+            uint32 nid = 0;
+            bool closed = false;
+            uint guard = Timeout.add_seconds(600, () => {
+                o.decide(false);
+                return Source.REMOVE;
+            });
+            o.decided.connect(() => {
+                Source.remove(guard);
+                closed = true;
+                if (nid != 0) desktop.close(nid);
+                offers.unset(o.id);
+                foreach (var f in o.files) {
+                    var info = find_transfer(f.id);
+                    if (info == null || info.state != "waiting") continue;
+                    if (o.decision == Decision.ACCEPTED) info.state = "running";
+                    else transfer_finished(f.id, false, _("Declined"));
+                }
+            });
+            var hints = new HashTable<string, Variant>(str_hash, str_equal);
+            hints["urgency"] = new Variant.byte(2);
+            desktop.send_notification.begin(o.sender, Desktop.APP_ID, title, detail,
+                { "accept", _("Accept"), "decline", _("Decline") }, hints, 0,
+                (action) => o.decide(action == "accept"), null,
+                (reason) => {
+                    if (reason == 2) o.decide(false);
+                }, 0, (obj, r) => {
+                    nid = desktop.send_notification.end(r);
+                    if (closed) desktop.close(nid);
+                });
+        }
+
+        [DBus (visible = false)]
+        public void offer_progress(IncomingOffer o, IncomingFile f, int64 done) {
+            transfer_progress(f.id, done, f.size);
+        }
+
+        [DBus (visible = false)]
+        public void offer_file_done(IncomingOffer o, IncomingFile f, bool ok, string detail) {
+            if (!ok) {
+                transfer_finished(f.id, false, detail);
+                return;
+            }
+            finalize_into(f, o.device_id, o.sender);
+        }
+
+        [DBus (visible = false)]
+        public void offer_text(IncomingOffer o) {
+            string text = o.text;
+            bool is_url = Uri.peek_scheme(text) != null && Uri.peek_scheme(text) in OPENABLE_SCHEMES && !text.contains(" ");
+            string[] actions = is_url ? new string[] { "open", _("Open"), "copy", _("Copy") } : new string[] { "copy", _("Copy") };
+            desktop.send_notification.begin(o.sender, Desktop.APP_ID, is_url ? _("Link from %s").printf(o.sender) : _("Text from %s").printf(o.sender), text, actions, null, 0, (action) => {
+                if (action == "open") Desktop.open_uri(text);
+                else if (action == "copy") {
+                    last_clipboard = text;
+                    clipboard_received(text, o.device_id);
+                }
+            });
+        }
+
+        private bool stranger_allowed(Device d) {
+            if (!d.reachable) return false;
+            if (visibility.everyone) return true;
+            return visibility.contacts && owner.is_contact(d.owner_hash);
+        }
+
+        public void scan() throws DBusError, IOError {
+            foreach (var p in protocols) p.scan();
+            refresh_discovery();
         }
 
         private void share_room(Device d) {
@@ -504,9 +892,13 @@ namespace Singularity.Nearby {
         }
 
         private void on_packet(Device d, Packet p) {
-            if (d.link != null && d.link.relayed && !p.packet_type.has_prefix(SintyAi.PREFIX)) return;
+            if (d.link != null && d.link.relayed && !relay_allows(p)) return;
             if (p.packet_type == Packet.PAIR) {
                 handle_pair(d, p);
+                return;
+            }
+            if (!d.paired && p.packet_type == Packet.SHARE && stranger_allowed(d)) {
+                handle_share(d, p);
                 return;
             }
             if (!d.paired) {
@@ -522,6 +914,15 @@ namespace Singularity.Nearby {
                     break;
                 case Packet.SHARE:
                     if (d.plugin_enabled("share", system)) handle_share(d, p);
+                    break;
+                case Bond.ROOM:
+                case Bond.CLIPKEY:
+                case Bond.OFFER:
+                case Bond.ANSWER:
+                case Bond.DATA:
+                case Bond.ACK:
+                case Bond.END:
+                    handle_bond_control(d, p);
                     break;
                 case Packet.CLIPBOARD:
                 case Packet.CLIPBOARD_CONNECT:
@@ -844,6 +1245,7 @@ namespace Singularity.Nearby {
                 return;
             }
             if (!p.has_payload) return;
+            if (!visibility.own_devices) return;
             string name = Files.safe_name(p.get_string("filename", "file"));
             var batch = batches[d.id];
             if (batch == null) {
@@ -937,6 +1339,10 @@ namespace Singularity.Nearby {
         }
 
         private void finalize_file(Device? d, IncomingFile f) {
+            finalize_into(f, d != null ? d.id : "", d != null ? d.name : "");
+        }
+
+        private void finalize_into(IncomingFile f, string device_id, string device_name) {
             string folder = config.receive_folder != "" ? config.receive_folder : UserConfig.default_receive_folder();
             DirUtils.create_with_parents(folder, 0755);
             string target = Files.unique_path(folder, f.filename);
@@ -944,9 +1350,9 @@ namespace Singularity.Nearby {
                 File.new_for_path(f.staging).move(File.new_for_path(target), FileCopyFlags.NONE, null, null);
                 FileUtils.chmod(target, 0644);
                 f.final_path = target;
-                history.add(target, d != null ? d.id : "", d != null ? d.name : "");
+                history.add(target, device_id, device_name);
                 transfer_finished(f.id, true, target);
-                announce_received(target, d != null ? d.name : "");
+                announce_received(target, device_name);
             } catch (Error e) {
                 FileUtils.remove(f.staging);
                 transfer_finished(f.id, false, e.message);
@@ -1153,10 +1559,16 @@ namespace Singularity.Nearby {
             sorted.add_all(devices.values);
             sorted.sort((a, b) => a.paired != b.paired ? (a.paired ? -1 : 1) : strcmp(a.name.collate_key(), b.name.collate_key()));
             foreach (var d in sorted) result += describe(d);
+            var others = new Gee.ArrayList<ForeignPeer>();
+            foreach (var peer in foreign.values) if (!peer.stale && !devices.has_key(peer.id)) others.add(peer);
+            others.sort((a, b) => strcmp(a.name.collate_key(), b.name.collate_key()));
+            foreach (var peer in others) result += peer.to_dict();
             return result;
         }
 
         public HashTable<string, Variant> get_device(string id) throws NearbyError, DBusError, IOError {
+            var peer = foreign[id];
+            if (peer != null && !devices.has_key(id)) return peer.to_dict();
             return describe(require(id));
         }
 
@@ -1331,20 +1743,91 @@ namespace Singularity.Nearby {
             send(require_paired(id, "findmyphone"), new Packet(Packet.FINDMYPHONE));
         }
 
+        private Device require_receiver(string id) throws NearbyError {
+            var d = require(id);
+            if (d.paired) return require_paired(id, "share");
+            if (!d.can_receive) throw new NearbyError.NOT_PAIRED(_("%s does not accept files from you").printf(d.name));
+            return d;
+        }
+
+        private static string uris_label(string[] uris) {
+            var files = new Gee.ArrayList<File>();
+            foreach (string u in uris) files.add(File.new_for_uri(u));
+            return files_label(files);
+        }
+
+        private static string files_label(Gee.List<File> files) {
+            if (files.size != 1) return ngettext("%d file", "%d files", files.size).printf(files.size);
+            return files[0].get_basename() ?? _("File");
+        }
+
+        private string send_foreign(ForeignPeer peer, string[] uris, string? text) throws NearbyError {
+            var proto = protocol_of(peer);
+            if (proto == null) throw new NearbyError.DISABLED(_("%s is not available").printf(peer.name));
+            var files = new Gee.ArrayList<File>();
+            foreach (string u in uris) files.add(File.new_for_uri(u));
+            string tid = Uuid.string_random();
+            string label = text != null ? _("Text") : files_label(files);
+            track(tid, peer.id, label, 0, false);
+            transfer_started(tid, peer.id, label, 0, false);
+            proto.send.begin(peer, files, text, null, (done, total) => transfer_progress(tid, done, total), (o, r) => {
+                try {
+                    proto.send.end(r);
+                    transfer_finished(tid, true, "");
+                } catch (Error e) {
+                    transfer_finished(tid, false, e.message);
+                }
+            });
+            return tid;
+        }
+
+        private string send_bonded(Device d, string[] uris) {
+            var files = new Gee.ArrayList<File>();
+            foreach (string u in uris) files.add(File.new_for_uri(u));
+            string tid = Uuid.string_random();
+            string label = files_label(files);
+            track(tid, d.id, label, 0, false);
+            transfer_started(tid, d.id, label, 0, false);
+            bond.send_files.begin(d, files, null, (done, total) => transfer_progress(tid, done, total), (o, r) => {
+                try {
+                    bond.send_files.end(r);
+                    transfer_finished(tid, true, "");
+                } catch (Error e) {
+                    transfer_finished(tid, false, e.message);
+                }
+            });
+            return tid;
+        }
+
         public void share_url(string id, string url) throws NearbyError, DBusError, IOError {
-            send(require_paired(id, "share"), new Packet(Packet.SHARE).set_string("url", url));
+            var peer = foreign[id];
+            if (peer != null && !devices.has_key(id)) {
+                send_foreign(peer, {}, url);
+                return;
+            }
+            send(require_receiver(id), new Packet(Packet.SHARE).set_string("url", url));
         }
 
         public void share_text(string id, string text) throws NearbyError, DBusError, IOError {
-            send(require_paired(id, "share"), new Packet(Packet.SHARE).set_string("text", text));
+            var peer = foreign[id];
+            if (peer != null && !devices.has_key(id)) {
+                send_foreign(peer, {}, text);
+                return;
+            }
+            send(require_receiver(id), new Packet(Packet.SHARE).set_string("text", text));
         }
 
         public string share_files(string id, string[] uris) throws NearbyError, DBusError, IOError {
-            var d = require_paired(id, "share");
             if (uris.length == 0) throw new NearbyError.FAILED(_("Nothing to send"));
+            var peer = foreign[id];
+            if (peer != null && !devices.has_key(id)) return send_foreign(peer, uris, null);
+            var d = require_receiver(id);
+            if (d.relayed) {
+                if (!Bond.supported_by(d.incoming)) throw new NearbyError.NOT_REACHABLE(_("%s cannot receive files over the internet").printf(d.name));
+                return send_bonded(d, uris);
+            }
             string tid = Uuid.string_random();
-            string label = uris.length == 1 ? Path.get_basename(File.new_for_uri(uris[0]).get_path() ?? uris[0])
-                : ngettext("%d file", "%d files", uris.length).printf(uris.length);
+            string label = uris_label(uris);
             track(tid, d.id, label, 0, false);
             transfer_started(tid, d.id, label, 0, false);
             send_files.begin(d, tid, uris);
@@ -1396,6 +1879,7 @@ namespace Singularity.Nearby {
             if (text == "" || text == last_clipboard) return;
             last_clipboard = text;
             clipboard_time = get_real_time() / 1000;
+            if (clipbox != null) clipbox.publish(text, config.device_name, config.clipboard_minutes);
             foreach (var d in devices.values) {
                 if (d.reachable && d.plugin_enabled("clipboard", system)) send(d, new Packet(Packet.CLIPBOARD).set_string("content", text));
             }
@@ -1448,6 +1932,11 @@ namespace Singularity.Nearby {
         }
 
         public void accept_transfer(string batch_id, bool always) throws NearbyError, DBusError, IOError {
+            var o = offers[batch_id];
+            if (o != null) {
+                o.decide(true);
+                return;
+            }
             if (pending_bluetooth.has_key(batch_id)) {
                 pending_bluetooth[batch_id].answer(true);
                 return;
@@ -1462,6 +1951,11 @@ namespace Singularity.Nearby {
         }
 
         public void reject_transfer(string batch_id) throws NearbyError, DBusError, IOError {
+            var o = offers[batch_id];
+            if (o != null) {
+                o.decide(false);
+                return;
+            }
             if (pending_bluetooth.has_key(batch_id)) {
                 pending_bluetooth[batch_id].answer(false);
                 return;
@@ -1570,8 +2064,7 @@ namespace Singularity.Nearby {
             if (!obex.available) throw new NearbyError.DISABLED(_("Bluetooth file transfer is not available on this system"));
             if (uris.length == 0) throw new NearbyError.FAILED(_("Nothing to send"));
             string tid = Uuid.string_random();
-            string label = uris.length == 1 ? Path.get_basename(File.new_for_uri(uris[0]).get_path() ?? uris[0])
-                : ngettext("%d file", "%d files", uris.length).printf(uris.length);
+            string label = uris_label(uris);
             track(tid, "bluetooth:" + address, label, 0, false);
             transfer_started(tid, "bluetooth:" + address, label, 0, false);
             obex.send_files.begin(tid, address, uris);

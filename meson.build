@@ -34,11 +34,11 @@ build_config = configure_file(
   configuration: build_conf,
 )
 
-helpers = static_library('nearby-helpers', 'src/certs.c', 'src/netif.c', 'src/envelope.c',
+helpers = static_library('nearby-helpers', 'src/certs.c', 'src/netif.c', 'src/envelope.c', 'src/crypto.c',
   dependencies: [glib_dep, gio_dep, gnutls_dep],
 )
 
-vala_args = ['--vapidir=' + meson.current_source_dir() / 'src', '--pkg=certs', '--pkg=netif', '--pkg=envelope']
+vala_args = ['--vapidir=' + meson.current_source_dir() / 'src', '--pkg=certs', '--pkg=netif', '--pkg=envelope', '--pkg=crypto']
 deps = [glib_dep, gio_dep, gio_unix_dep, json_dep, gee_dep, posix_dep, soup_dep]
 
 core_sources = [build_config] + files(
@@ -51,6 +51,9 @@ core_sources = [build_config] + files(
   'src/transfers.vala',
   'src/history.vala',
   'src/sinty_ai.vala',
+  'src/visibility.vala',
+  'src/owner.vala',
+  'src/proto.vala',
 )
 
 service_sources = core_sources + files(
@@ -66,6 +69,11 @@ service_sources = core_sources + files(
     'src/app_audio_carry.vala',
     'src/app_cast.vala',
     'src/input_share.vala',
+    'src/foreign.vala',
+    'src/localsend.vala',
+    'src/quickshare_wire.vala',
+    'src/quickshare.vala',
+    'src/bond.vala',
 )
 
 nearby_exe = executable('singularity-nearby',

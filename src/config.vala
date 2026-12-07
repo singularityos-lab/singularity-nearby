@@ -13,6 +13,10 @@ namespace Singularity.Nearby {
         public bool allow_run_commands { get; set; default = true; }
         public string[] extra_addresses { get; set; default = {}; }
         public string relay { get; set; default = ""; }
+        public string[] protocols { get; set; default = { "localsend", "quickshare" }; }
+        public int localsend_port { get; set; default = 53317; }
+        public int quickshare_port { get; set; default = 0; }
+        public string localsend_group { get; set; default = "224.0.0.167"; }
         public string? source { get; private set; default = null; }
 
         public static string[] search_paths() {
@@ -70,6 +74,10 @@ namespace Singularity.Nearby {
                 if (kf.has_key(G, "AllowRunCommands")) allow_run_commands = kf.get_boolean(G, "AllowRunCommands");
                 if (kf.has_key(G, "Addresses")) extra_addresses = kf.get_string_list(G, "Addresses");
                 if (kf.has_key(G, "Relay")) relay = kf.get_string(G, "Relay").strip();
+                if (kf.has_key(G, "Protocols")) protocols = kf.get_string_list(G, "Protocols");
+                if (kf.has_key(G, "LocalSendPort")) localsend_port = kf.get_integer(G, "LocalSendPort");
+                if (kf.has_key(G, "LocalSendGroup")) localsend_group = kf.get_string(G, "LocalSendGroup").strip();
+                if (kf.has_key(G, "QuickSharePort")) quickshare_port = kf.get_integer(G, "QuickSharePort");
             } catch (Error e) {
                 warning("nearby.conf: %s", e.message);
             }
@@ -102,6 +110,8 @@ namespace Singularity.Nearby {
         public string last_address { get; set; default = ""; }
         public string room_secret { get; set; default = ""; }
         public string push_token { get; set; default = ""; }
+        public string bond_secret { get; set; default = ""; }
+        public string owner_hash { get; set; default = ""; }
 
         public DeviceRecord(string id) {
             Object(id: id);
@@ -113,6 +123,13 @@ namespace Singularity.Nearby {
         public string device_id { get; private set; }
         public string device_name { get; set; }
         public bool discoverable { get; set; default = true; }
+        public string visibility { get; set; default = "contacts"; }
+        public int64 visibility_until { get; set; default = 0; }
+        public string visibility_after { get; set; default = "contacts"; }
+        public bool account_clipboard { get; set; default = true; }
+        public int clipboard_minutes { get; set; default = 60; }
+        public string clipboard_key { get; set; default = ""; }
+        public int64 clipboard_key_created { get; set; default = 0; }
         public string receive_folder { get; set; default = ""; }
         public string relay { get; set; default = ""; }
         public string certificate_pem { get; private set; }
@@ -137,6 +154,15 @@ namespace Singularity.Nearby {
             if (!Packet.valid_device_id(device_id)) device_id = Uuid.string_random().replace("-", "_");
             device_name = has(kf, "Identity", "Name") ? kf.get_string("Identity", "Name") : default_name();
             if (has(kf, "Settings", "Discoverable")) discoverable = kf.get_boolean("Settings", "Discoverable");
+            if (has(kf, "Settings", "Visibility")) visibility = kf.get_string("Settings", "Visibility");
+            else visibility = discoverable ? "contacts" : "devices";
+            if (!Visibility.valid(visibility)) visibility = "contacts";
+            if (has(kf, "Settings", "VisibilityUntil")) visibility_until = kf.get_int64("Settings", "VisibilityUntil");
+            if (has(kf, "Settings", "VisibilityAfter")) visibility_after = kf.get_string("Settings", "VisibilityAfter");
+            if (has(kf, "Settings", "AccountClipboard")) account_clipboard = kf.get_boolean("Settings", "AccountClipboard");
+            if (has(kf, "Settings", "ClipboardMinutes")) clipboard_minutes = kf.get_integer("Settings", "ClipboardMinutes").clamp(1, 24 * 60);
+            if (has(kf, "Clipboard", "Key")) clipboard_key = kf.get_string("Clipboard", "Key");
+            if (has(kf, "Clipboard", "Created")) clipboard_key_created = kf.get_int64("Clipboard", "Created");
             receive_folder = has(kf, "Settings", "ReceiveFolder") ? kf.get_string("Settings", "ReceiveFolder") : default_receive_folder();
             if (has(kf, "Settings", "Relay")) relay = kf.get_string("Settings", "Relay").strip();
             foreach (string group in kf.get_groups()) {
@@ -153,6 +179,8 @@ namespace Singularity.Nearby {
                 if (kf.has_key(group, "Address")) r.last_address = kf.get_string(group, "Address");
                 if (kf.has_key(group, "RoomSecret")) r.room_secret = kf.get_string(group, "RoomSecret");
                 if (kf.has_key(group, "PushToken")) r.push_token = kf.get_string(group, "PushToken");
+                if (kf.has_key(group, "BondSecret")) r.bond_secret = kf.get_string(group, "BondSecret");
+                if (kf.has_key(group, "Owner")) r.owner_hash = kf.get_string(group, "Owner");
                 string cert_path = Path.build_filename(dir, "devices", id + ".pem");
                 string pem;
                 if (FileUtils.get_contents(cert_path, out pem)) r.certificate = pem;
@@ -232,6 +260,15 @@ namespace Singularity.Nearby {
             kf.set_string("Identity", "Id", device_id);
             kf.set_string("Identity", "Name", device_name);
             kf.set_boolean("Settings", "Discoverable", discoverable);
+            kf.set_string("Settings", "Visibility", visibility);
+            kf.set_int64("Settings", "VisibilityUntil", visibility_until);
+            kf.set_string("Settings", "VisibilityAfter", visibility_after);
+            kf.set_boolean("Settings", "AccountClipboard", account_clipboard);
+            kf.set_integer("Settings", "ClipboardMinutes", clipboard_minutes);
+            if (clipboard_key != "") {
+                kf.set_string("Clipboard", "Key", clipboard_key);
+                kf.set_int64("Clipboard", "Created", clipboard_key_created);
+            }
             kf.set_string("Settings", "ReceiveFolder", receive_folder);
             if (relay != "") kf.set_string("Settings", "Relay", relay);
             string devices_dir = Path.build_filename(dir, "devices");
@@ -247,6 +284,8 @@ namespace Singularity.Nearby {
                 kf.set_string(group, "Address", r.last_address);
                 if (r.room_secret != "") kf.set_string(group, "RoomSecret", r.room_secret);
                 if (r.push_token != "") kf.set_string(group, "PushToken", r.push_token);
+                if (r.bond_secret != "") kf.set_string(group, "BondSecret", r.bond_secret);
+                if (r.owner_hash != "") kf.set_string(group, "Owner", r.owner_hash);
                 FileUtils.set_contents_full(Path.build_filename(devices_dir, r.id + ".pem"), r.certificate, -1, FileSetContentsFlags.CONSISTENT, 0600);
             }
             FileUtils.set_contents_full(Path.build_filename(dir, "nearby.ini"), kf.to_data(), -1, FileSetContentsFlags.CONSISTENT, 0600);

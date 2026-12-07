@@ -17,6 +17,9 @@ namespace Singularity.Nearby {
         private Soup.WebsocketConnection? ws = null;
         private Socket? pump = null;
         private SocketSource? pump_source = null;
+        private SocketSource? writable_source = null;
+        private ByteArray backlog = new ByteArray();
+        private uint sent_from = 0;
         private Cancellable cancel = new Cancellable();
         private uint retry_source = 0;
         private int retry = RETRY_MIN;
@@ -127,18 +130,43 @@ namespace Singularity.Nearby {
                 return;
             }
             if (pump == null) return;
-            unowned uint8[] bytes = data.get_data();
-            size_t done = 0;
-            while (done < bytes.length) {
+            backlog.append(data.get_data());
+            flush();
+        }
+
+        private void flush() {
+            while (pump != null && sent_from < backlog.len) {
+                ssize_t n;
                 try {
-                    ssize_t n = pump.send(bytes[done:bytes.length]);
-                    if (n <= 0) break;
-                    done += n;
+                    n = pump.send(backlog.data[sent_from:backlog.len]);
+                } catch (IOError.WOULD_BLOCK e) {
+                    break;
                 } catch (Error e) {
                     drop_stream();
                     return;
                 }
+                if (n <= 0) break;
+                sent_from += (uint) n;
             }
+            if (sent_from == backlog.len) {
+                backlog.set_size(0);
+                sent_from = 0;
+                if (writable_source != null) writable_source.destroy();
+                writable_source = null;
+                return;
+            }
+            if (sent_from >= CHUNK) {
+                backlog.remove_range(0, sent_from);
+                sent_from = 0;
+            }
+            if (writable_source != null || pump == null) return;
+            writable_source = pump.create_source(IOCondition.OUT);
+            writable_source.set_callback(() => {
+                writable_source = null;
+                flush();
+                return Source.REMOVE;
+            });
+            writable_source.attach(MainContext.default());
         }
 
         private void open_stream() {
@@ -155,13 +183,15 @@ namespace Singularity.Nearby {
                 pump = null;
                 return;
             }
-            pump.blocking = true;
+            pump.blocking = false;
             pump_source = pump.create_source(IOCondition.IN | IOCondition.HUP | IOCondition.ERR);
             pump_source.set_callback((s, cond) => {
                 var buf = new uint8[CHUNK];
                 ssize_t n = 0;
                 try {
                     n = s.receive(buf);
+                } catch (IOError.WOULD_BLOCK e) {
+                    return Source.CONTINUE;
                 } catch (Error e) {
                     n = -1;
                 }
@@ -180,6 +210,10 @@ namespace Singularity.Nearby {
         private void drop_stream() {
             if (pump_source != null) pump_source.destroy();
             pump_source = null;
+            if (writable_source != null) writable_source.destroy();
+            writable_source = null;
+            backlog.set_size(0);
+            sent_from = 0;
             if (pump != null) {
                 try {
                     pump.close();
