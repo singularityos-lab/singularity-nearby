@@ -827,6 +827,7 @@ namespace Singularity.Nearby {
                 case "Formula": return _("a formula");
                 case "Publication": return _("a publication");
                 case "Message": return _("a message");
+                case "Code": return _("some code");
                 case "Mail": return _("an email");
                 case "Page": return _("a web page");
                 case "Folder": return _("a folder");
