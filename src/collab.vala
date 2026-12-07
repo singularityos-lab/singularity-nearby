@@ -835,6 +835,7 @@ namespace Singularity.Nearby {
                 case "Map": return _("a trip plan");
                 case "Video": return _("a video");
                 case "Music": return _("some music");
+                case "Contacts": return _("an address book");
                 default: return _("an item");
             }
         }
