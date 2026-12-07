@@ -16,8 +16,9 @@ posix_dep = meson.get_compiler('vala').find_library('posix')
 
 default_relay = get_option('default_relay')
 build_secrets = get_option('build_secrets')
-if build_secrets != '' and import('fs').is_file(build_secrets)
-  secret_relay = run_command(find_program('python3'), files('src/build_relay.py'), build_secrets, check: false)
+python3 = find_program('python3', required: false)
+if build_secrets != '' and python3.found() and import('fs').is_file(build_secrets)
+  secret_relay = run_command(python3, files('src/build_relay.py'), build_secrets, check: false)
   if secret_relay.returncode() == 0 and secret_relay.stdout().strip() != ''
     default_relay = secret_relay.stdout().strip()
   endif
