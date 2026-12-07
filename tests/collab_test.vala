@@ -59,6 +59,39 @@ void test_pending_roundtrip() {
     assert(restored.pending[0] == "lan:peer");
 }
 
+void test_whisper_is_not_logged() {
+    try {
+        string session = service.collab.share("", "Folder", "Shared", "snapshot", "view", (BusName) ":1.0");
+        service.collab.invite(session, "lan:peer");
+        answer("peer", session, true);
+        string got = "";
+        ulong id = service.collab.received.connect((sid, author, data) => {
+            if (sid == session) got = data;
+        });
+        var w = new Json.Object();
+        w.set_string_member("t", "w");
+        w.set_string_member("session", session);
+        w.set_string_member("data", "{\"want\":\"a.txt\"}");
+        service.collab.lan.received("peer", w);
+        assert(got == "{\"want\":\"a.txt\"}");
+        got = "";
+        w.set_string_member("session", "other");
+        service.collab.lan.received("peer", w);
+        assert(got == "");
+        w.set_string_member("session", session);
+        service.collab.lan.received("stranger", w);
+        assert(got == "");
+        service.collab.whisper(session, "{\"chunk\":0}");
+        string snapshot;
+        string[] ops;
+        service.collab.replay(session, out snapshot, out ops);
+        assert(ops.length == 0);
+        service.collab.disconnect(id);
+    } catch (Error e) {
+        error(e.message);
+    }
+}
+
 int main(string[] args) {
     Test.init(ref args);
     try {
@@ -72,5 +105,6 @@ int main(string[] args) {
     }
     Test.add_func("/collab/invitation-replies", test_invitation_replies);
     Test.add_func("/collab/pending-roundtrip", test_pending_roundtrip);
+    Test.add_func("/collab/whisper-not-logged", test_whisper_is_not_logged);
     return Test.run();
 }

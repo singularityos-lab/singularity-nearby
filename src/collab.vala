@@ -280,6 +280,7 @@ namespace Singularity.Nearby {
         public const int MAX_LOG = 20000;
         public const int MAX_QUEUE = 5000;
         public const int MAX_HISTORY = 100;
+        public const int MAX_WHISPER = 4 * 1024 * 1024;
 
         private unowned Service service;
         private string state_path;
@@ -624,6 +625,22 @@ namespace Singularity.Nearby {
             }
         }
 
+        public void whisper(string session, string data) throws CollabError, DBusError, IOError {
+            var s = sessions[session];
+            if (s == null) throw new CollabError.NO_SESSION("no such session");
+            if (data.length > MAX_WHISPER) throw new CollabError.INVALID("message too large");
+            var m = new Json.Object();
+            m.set_string_member("t", "w");
+            m.set_string_member("session", s.id);
+            m.set_string_member("data", data);
+            m.set_string_member("by", service.name);
+            if (s.hosting) {
+                foreach (string peer in s.peers.keys) post_message(peer, m, false);
+            } else {
+                post_message(s.host, m, false);
+            }
+        }
+
         public void leave(string session) throws CollabError, DBusError, IOError {
             var s = sessions[session];
             if (s == null) throw new CollabError.NO_SESSION("no such session");
@@ -763,6 +780,9 @@ namespace Singularity.Nearby {
                 case "op":
                     on_op(person, sid, m);
                     break;
+                case "w":
+                    on_whisper(person, sid, m);
+                    break;
                 case "leave":
                     var s = sessions[sid];
                     if (s != null && s.hosting && s.peers.has_key(person)) {
@@ -808,6 +828,8 @@ namespace Singularity.Nearby {
                 case "Publication": return _("a publication");
                 case "Message": return _("a message");
                 case "Mail": return _("an email");
+                case "Page": return _("a web page");
+                case "Folder": return _("a folder");
                 default: return _("an item");
             }
         }
@@ -992,6 +1014,28 @@ namespace Singularity.Nearby {
                 author = op.get_string_member_with_default("by", s.host_name);
                 s.remember(data);
                 schedule_save();
+            }
+            received(sid, author, data);
+        }
+
+        private void on_whisper(string person, string sid, Json.Object w) {
+            var s = sessions[sid];
+            if (s == null) return;
+            string data = w.get_string_member_with_default("data", "");
+            if (data.length > MAX_WHISPER) return;
+            string author;
+            if (s.hosting) {
+                if (!s.peers.has_key(person)) return;
+                author = s.peers[person];
+                var m = new Json.Object();
+                m.set_string_member("t", "w");
+                m.set_string_member("session", sid);
+                m.set_string_member("data", data);
+                m.set_string_member("by", author);
+                foreach (string peer in s.peers.keys) if (peer != person) post_message(peer, m, false);
+            } else {
+                if (s.host != person) return;
+                author = w.get_string_member_with_default("by", s.host_name);
             }
             received(sid, author, data);
         }
