@@ -168,7 +168,7 @@ namespace Singularity.Nearby {
         public async void send_files(string id, string address, owned string[] uris) {
             string? session = null;
             try {
-                if (!available) throw new IOError.NOT_SUPPORTED(_("Bluetooth file transfer is not available on this system"));
+                if (!available) throw new IOError.NOT_SUPPORTED(_("Bluetooth file transfer unavailable"));
                 var args = new VariantBuilder(new VariantType("a{sv}"));
                 args.add("{sv}", "Target", new Variant.string("opp"));
                 var reply = yield bus.call(NAME, ROOT, "org.bluez.obex.Client1", "CreateSession",

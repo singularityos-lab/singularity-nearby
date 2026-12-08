@@ -87,7 +87,7 @@ namespace Singularity.Nearby {
                 var pending = entry.value;
                 if (pending.device != d || pending.done) continue;
                 pending.done = true;
-                pending.message = _("%s is no longer connected").printf(d.name);
+                pending.message = _("%s disconnected").printf(d.name);
                 Idle.add(() => {
                     wake(pending);
                     return Source.REMOVE;
@@ -141,7 +141,7 @@ namespace Singularity.Nearby {
                     return ev;
                 }
             } catch (IOError.CANCELLED e) {
-                throw new NearbyError.FAILED(_("The other device did not answer in time"));
+                throw new NearbyError.FAILED(_("The other device timed out"));
             } finally {
                 if (timer != 0) Source.remove(timer);
             }
@@ -202,9 +202,9 @@ namespace Singularity.Nearby {
                 var plain = NearbyEnvelope.open(config.private_key_pem, d.record.certificate,
                     context(RESULT, d.id, config.device_id, transfer, app_id), new Bytes(Base64.decode(answer)), out stamp);
                 int64 now = get_real_time() / TimeSpan.SECOND;
-                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The answer came too late"));
+                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The reply timed out"));
                 var reply = parse((string) plain.get_data());
-                if (reply == null || !reply.has_member("key")) throw new NearbyError.FAILED(_("The other device answered something this device does not understand"));
+                if (reply == null || !reply.has_member("key")) throw new NearbyError.FAILED(_("Unrecognized reply from the other device"));
                 var trust = new Json.Builder();
                 trust.begin_object();
                 trust.set_member_name("cmd").add_string_value("trust");
@@ -321,7 +321,7 @@ namespace Singularity.Nearby {
                 var plain = NearbyEnvelope.open(config.private_key_pem, d.record.certificate,
                     context(OFFER, d.id, config.device_id, transfer, app_id), new Bytes(Base64.decode(sealed)), out stamp);
                 int64 now = get_real_time() / TimeSpan.SECOND;
-                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The app was sent too long ago"));
+                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The app transfer expired"));
                 seen[key] = now;
                 var body = parse((string) plain.get_data());
                 if (body == null || !body.has_member("port") || !body.has_member("key")) throw new NearbyError.FAILED(_("The app arrived damaged"));
@@ -333,7 +333,7 @@ namespace Singularity.Nearby {
                 if (port <= 0 || port > 65535 || width <= 0 || width > MAX_SIDE || height <= 0 || height > MAX_SIDE || Base64.decode(cast_key).length != 32)
                     throw new NearbyError.FAILED(_("The app arrived damaged"));
                 var addr = address(d);
-                if (addr == null) throw new NearbyError.FAILED(_("%s is no longer connected").printf(d.name));
+                if (addr == null) throw new NearbyError.FAILED(_("%s disconnected").printf(d.name));
                 started(transfer, d, app_id, true);
                 h = spawn("in/" + key, d.id, { binary, "-cast-show", "-core", host_port(addr, (int) port), "-cast-key", cast_key,
                     "-title", title, "-app", app_id, "-window-size", "%lldx%lld".printf(width, height), "-layout", SintyScreen.keyboard_layout() }, false);

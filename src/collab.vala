@@ -713,9 +713,9 @@ namespace Singularity.Nearby {
             if (text.has_prefix("sinty-join:")) text = text.substring(11);
             try {
                 join_link(text);
-                service.collab_notify(_("Invitation Opened"), _("You join as soon as the person who invited you lets you in."));
+                service.collab_notify(_("Invitation Opened"), _("Waiting for the host to let you in."));
             } catch (CollabError e) {
-                service.collab_notify(_("Could Not Open the Invitation"), e.message);
+                service.collab_notify(_("Can't Open the Invitation"), e.message);
             }
         }
 

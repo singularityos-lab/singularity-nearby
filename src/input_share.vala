@@ -68,7 +68,7 @@ namespace Singularity.Nearby {
 
         public void place(Device d, string output, string side, int start, int end) throws NearbyError {
             if (!(side in SIDES) || output == "" || output.length > 64 || end <= start) {
-                throw new NearbyError.FAILED(_("This is not a place beside a screen"));
+                throw new NearbyError.FAILED(_("Not a screen position"));
             }
             if (!can_place(d) && !places.has_key(d.id)) {
                 throw new NearbyError.FAILED(_("%s cannot use this keyboard and pointer").printf(d.name));

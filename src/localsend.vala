@@ -614,7 +614,7 @@ namespace Singularity.Nearby {
                     throw new IOError.FAILED(_("%s answered %u").printf(peer.name, prepare.status_code));
             }
             var answer = parse_object(reply.get_data());
-            if (answer == null || !answer.has_member("sessionId") || !answer.has_member("files")) throw new IOError.INVALID_DATA(_("%s gave an unexpected answer").printf(peer.name));
+            if (answer == null || !answer.has_member("sessionId") || !answer.has_member("files")) throw new IOError.INVALID_DATA(_("Unexpected reply from %s").printf(peer.name));
             string sid = answer.get_string_member("sessionId");
             var tokens = answer.get_object_member("files");
             int64 before = 0;

@@ -208,11 +208,11 @@ namespace Singularity.Nearby {
             };
             if (input) {
                 ask(_("Use the Keyboard and Pointer of %s Here?").printf(d.name),
-                    _("%s placed this desktop beside its screens. Its pointer and keyboard will move here when they cross the edge, and this screen stays private.").printf(d.name),
+                    _("%s placed this desktop beside its screens. Its pointer and keyboard move here across the edge. This screen is not shared.").printf(d.name),
                     _("Allow"), (owned) answer);
                 return;
             }
-            ask(_("Let %s Use This Desktop?").printf(d.name), _("%s will see this screen and control it with its keyboard and pointer.").printf(d.name), _("Allow"), (owned) answer);
+            ask(_("Let %s Use This Desktop?").printf(d.name), _("%s sees and controls this screen with its keyboard and pointer.").printf(d.name), _("Allow"), (owned) answer);
         }
 
         private async void request(Device d, string token) throws Error {

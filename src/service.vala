@@ -952,7 +952,7 @@ namespace Singularity.Nearby {
                         var hints = new HashTable<string, Variant>(str_hash, str_equal);
                         hints["urgency"] = new Variant.byte(2);
                         hints["sound-name"] = "phone-incoming-call";
-                        desktop.send_notification.begin(d.name, Desktop.APP_ID, _("%s Is Looking for This Computer").printf(d.name), _("Found it? Dismiss this notification."), {}, hints);
+                        desktop.send_notification.begin(d.name, Desktop.APP_ID, _("%s Is Looking for This Computer").printf(d.name), _("Dismiss to stop."), {}, hints);
                     }
                     break;
                 case Packet.SMS_MESSAGES:
@@ -1017,7 +1017,7 @@ namespace Singularity.Nearby {
                         if (ts < 0) return;
                         int64 now = get_real_time() / 1000000;
                         if ((ts - now).abs() > ALLOWED_CLOCK_SKEW) {
-                            desktop.send_notification.begin(_("Nearby"), Desktop.APP_ID, _("Could Not Pair with %s").printf(d.name), _("The clocks of the two devices do not match."), {});
+                            desktop.send_notification.begin(_("Nearby"), Desktop.APP_ID, _("Can't Pair with %s").printf(d.name), _("The clocks of the two devices do not match."), {});
                             return;
                         }
                         d.pair_timestamp = ts;
@@ -1541,7 +1541,7 @@ namespace Singularity.Nearby {
 
         private Device require(string id) throws NearbyError {
             var d = devices[id];
-            if (d == null) throw new NearbyError.NOT_FOUND(_("There is no device %s").printf(id));
+            if (d == null) throw new NearbyError.NOT_FOUND(_("No device %s").printf(id));
             return d;
         }
 
@@ -1849,7 +1849,7 @@ namespace Singularity.Nearby {
             try {
                 var own = Tls.own_certificate(config);
                 foreach (var f in files) {
-                    if (!d.reachable) throw new IOError.NOT_CONNECTED(_("%s is no longer connected").printf(d.name));
+                    if (!d.reachable) throw new IOError.NOT_CONNECTED(_("%s disconnected").printf(d.name));
                     var info = yield f.query_info_async(FileAttribute.STANDARD_SIZE + "," + FileAttribute.STANDARD_DISPLAY_NAME + "," + FileAttribute.TIME_MODIFIED + "," + FileAttribute.STANDARD_TYPE,
                         FileQueryInfoFlags.NONE, Priority.DEFAULT, null);
                     if (info.get_file_type() != FileType.REGULAR) throw new IOError.NOT_REGULAR_FILE(_("%s is not a file").printf(info.get_display_name()));
@@ -1947,7 +1947,7 @@ namespace Singularity.Nearby {
                     return;
                 }
             }
-            throw new NearbyError.NOT_FOUND(_("That transfer is no longer waiting"));
+            throw new NearbyError.NOT_FOUND(_("Transfer expired"));
         }
 
         public void reject_transfer(string batch_id) throws NearbyError, DBusError, IOError {
@@ -1966,7 +1966,7 @@ namespace Singularity.Nearby {
                     return;
                 }
             }
-            throw new NearbyError.NOT_FOUND(_("That transfer is no longer waiting"));
+            throw new NearbyError.NOT_FOUND(_("Transfer expired"));
         }
 
         public void request_conversations(string id) throws NearbyError, DBusError, IOError {
@@ -2061,7 +2061,7 @@ namespace Singularity.Nearby {
         }
 
         public string bluetooth_send_files(string address, string[] uris) throws NearbyError, DBusError, IOError {
-            if (!obex.available) throw new NearbyError.DISABLED(_("Bluetooth file transfer is not available on this system"));
+            if (!obex.available) throw new NearbyError.DISABLED(_("Bluetooth file transfer unavailable"));
             if (uris.length == 0) throw new NearbyError.FAILED(_("Nothing to send"));
             string tid = Uuid.string_random();
             string label = uris_label(uris);

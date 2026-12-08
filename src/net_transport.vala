@@ -397,7 +397,7 @@ namespace Singularity.Nearby {
             bool decided = false;
             channel.closed.connect(() => decided = true);
             service.collab_ask(_("%s Wants to Join").printf(who),
-                _("They opened your invitation link to “%s”. Only let them in if you sent it to them.").printf(peer.title),
+                _("Opened your invitation link to “%s”. Let them in only if you sent it.").printf(peer.title),
                 (action) => {
                     if (decided) return;
                     decided = true;

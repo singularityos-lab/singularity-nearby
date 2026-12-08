@@ -127,7 +127,7 @@ namespace Singularity.Nearby {
             var reply = yield bus.call(target, object_path(app_id), INTERFACE, "Capture", null,
                 new VariantType("(v)"), DBusCallFlags.NO_AUTO_START, 30000, null);
             var state = reply.get_child_value(0).get_variant();
-            if (!state.is_of_type(new VariantType("(usvasa(svvi))"))) throw new NearbyError.FAILED(_("The app sent a state this device does not understand"));
+            if (!state.is_of_type(new VariantType("(usvasa(svvi))"))) throw new NearbyError.FAILED(_("Unrecognized app state"));
             if (state.get_child_value(1).get_string() != app_id) throw new NearbyError.FAILED(_("The app sent the state of another app"));
             var files = new VariantBuilder(new VariantType("a(sayay)"));
             int64 total = 0;
@@ -204,7 +204,7 @@ namespace Singularity.Nearby {
                 var pending = entry.value;
                 if (pending.device != d || pending.done) continue;
                 pending.done = true;
-                pending.message = _("%s is no longer connected").printf(d.name);
+                pending.message = _("%s disconnected").printf(d.name);
                 Idle.add(() => {
                     wake(pending);
                     return Source.REMOVE;
@@ -276,7 +276,7 @@ namespace Singularity.Nearby {
                 var plain = NearbyEnvelope.open(config.private_key_pem, d.record.certificate,
                     context(d.id, config.device_id, transfer, app_id), sealed, out stamp);
                 int64 now = get_real_time() / TimeSpan.SECOND;
-                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The app was sent too long ago"));
+                if (stamp < now - FRESHNESS || stamp > now + FRESHNESS) throw new NearbyError.FAILED(_("The app transfer expired"));
                 seen[key] = now;
                 var bundle = new Variant.from_bytes(new VariantType(BUNDLE_TYPE), plain, false);
                 if (!bundle.is_normal_form()) throw new NearbyError.FAILED(_("The app arrived damaged"));
@@ -441,7 +441,7 @@ namespace Singularity.Nearby {
                     yield bus.call(target, object_path(app_id), INTERFACE, "Release", null, null, DBusCallFlags.NO_AUTO_START, 10000, null);
                 } catch (Error e) {
                 }
-                throw new NearbyError.FAILED(_("The app could not be rebuilt exactly here"));
+                throw new NearbyError.FAILED(_("Couldn't restore the app exactly here"));
             }
         }
 
@@ -496,7 +496,7 @@ namespace Singularity.Nearby {
         }
 
         public async void serve(Device d, Packet p, Bytes data, Cancellable? cancellable) throws Error {
-            if (d.link == null || d.record == null) throw new IOError.NOT_CONNECTED(_("%s is no longer connected").printf(d.name));
+            if (d.link == null || d.record == null) throw new IOError.NOT_CONNECTED(_("%s disconnected").printf(d.name));
             var server = new PayloadServer(system);
             p.payload_port = server.port;
             d.link.send(p);
@@ -504,7 +504,7 @@ namespace Singularity.Nearby {
         }
 
         public async Bytes fetch(Device d, Packet p, int64 limit, Cancellable? cancellable) throws Error {
-            if (d.link == null || d.record == null) throw new IOError.NOT_CONNECTED(_("%s is no longer connected").printf(d.name));
+            if (d.link == null || d.record == null) throw new IOError.NOT_CONNECTED(_("%s disconnected").printf(d.name));
             if (p.payload_size < 0 || p.payload_size > limit) throw new IOError.MESSAGE_TOO_LARGE(_("The app is too large to move"));
             var tls = yield connect_payload(d.link.address, p.payload_port, Tls.own_certificate(config), d.record.certificate, cancellable);
             var buffer = new uint8[p.payload_size];
