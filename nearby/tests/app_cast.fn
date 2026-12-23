@@ -91,7 +91,7 @@ struct castWorld {
         const to = self.sides.At(target.IdValue())
         const seen = to.Peers().Get(from.Config().DeviceId()) else { return }
         if to.Deaf() { return }
-        const copy = PacketParse(p.Serialize()) else { return expect(false) }
+        const copy = PacketParse(p.Serialize()) else { panic("nothing came back") }
         fibers.Start(fn() void capture($to, $seen, $copy) {
             fibers.Yield()
             to.Received().Add(copy)
@@ -184,7 +184,7 @@ test "an app is shown only by the paired device it was sealed for" {
     const world = castWorld { folder = testFolder("nearby-cast") sides = cells.TextMap<castSide>(fn(value castSide) castSide { value.Clone() }) }
     const binary = world.File("sinty-screen")
     expect(values.WriteFile(binary, values.OctetsOfText(helperScript(world.folder))).IsOk())
-    const allowed = streams.NewSubprocess(cells.TextsOf(["chmod", "755", strings.Copy(binary)]), 0) else { return expect(false) }
+    const allowed = streams.NewSubprocess(cells.TextsOf(["chmod", "755", strings.Copy(binary)]), 0) else { panic("nothing came back") }
     discard allowed.Wait(streams.NoCancellable())
     const laptop = world.Make("laptop", binary)
     const studio = world.Make("studio", binary)
@@ -255,7 +255,7 @@ test "an app is shown only by the paired device it was sealed for" {
     expect(held.Get() == "")
     const context = AppCastContext(AppCastResult(), studio.Config().DeviceId(), laptop.Config().DeviceId(), waiting, castApp())
     const stale = EnvelopeSeal(studio.Config().PrivateKeyPem(), laptop.Config().CertificatePem(), context, now - AppCastFreshness() - 60,
-        values.OctetsOfText("{\"key\":\"" + showKey() + "\"}")) else { return expect(false) }
+        values.OctetsOfText("{\"key\":\"" + showKey() + "\"}")) else { panic("nothing came back") }
     const before = world.Lines("serve.stdin")
     const late = NewPacket(AppCastResult(), jsondoc.NewObject())
     discard late.SetString("transfer", waiting)

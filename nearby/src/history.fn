@@ -48,13 +48,13 @@ struct ReceivedFile implements cells.Handle<ReceivedFile> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("path", self.Path())
-        d.Set("name", values.BaseName(self.Path()))
-        d.Set("device-id", self.DeviceId())
-        d.Set("device-name", self.DeviceName())
-        d.Set("time", self.Time())
-        d.Set("size", self.Size())
-        d.Set("exists", values.IsRegularFile(self.Path()))
+        d.Set("path", appcore.VariantString(self.Path()))
+        d.Set("name", appcore.VariantString(values.BaseName(self.Path())))
+        d.Set("device-id", appcore.VariantString(self.DeviceId()))
+        d.Set("device-name", appcore.VariantString(self.DeviceName()))
+        d.Set("time", appcore.VariantInt64(self.Time()))
+        d.Set("size", appcore.VariantInt64(self.Size()))
+        d.Set("exists", appcore.VariantBoolean(values.IsRegularFile(self.Path())))
         return d
     }
 }
@@ -329,15 +329,15 @@ struct TransferInfo implements cells.Handle<TransferInfo> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("id", self.IdValue())
-        d.Set("device-id", self.DeviceId())
-        d.Set("batch", self.Batch())
-        d.Set("name", self.Name())
-        d.Set("incoming", self.Incoming())
-        d.Set("done", self.Done())
-        d.Set("total", self.Total())
-        d.Set("state", self.State())
-        d.Set("detail", self.Detail())
+        d.Set("id", appcore.VariantString(self.IdValue()))
+        d.Set("device-id", appcore.VariantString(self.DeviceId()))
+        d.Set("batch", appcore.VariantString(self.Batch()))
+        d.Set("name", appcore.VariantString(self.Name()))
+        d.Set("incoming", appcore.VariantBoolean(self.Incoming()))
+        d.Set("done", appcore.VariantInt64(self.Done()))
+        d.Set("total", appcore.VariantInt64(self.Total()))
+        d.Set("state", appcore.VariantString(self.State()))
+        d.Set("detail", appcore.VariantString(self.Detail()))
         return d
     }
 }

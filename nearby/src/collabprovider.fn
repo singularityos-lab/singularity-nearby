@@ -42,7 +42,7 @@ struct CollabProvider {
             person.SetName(entryText(entry, "name", person.IdValue()))
             person.SetDeviceType(entryText(entry, "device-type", "computer"))
             person.SetFull(true)
-            if person.IdValue() != "" { people.Add(person) }
+            if person.IdValue() != "" { people.Add($person) }
         }
         .Ok(people)
     }

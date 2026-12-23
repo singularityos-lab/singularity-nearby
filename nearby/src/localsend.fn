@@ -209,7 +209,7 @@ struct LocalSend implements cells.Handle<LocalSend> {
         const peer = self.Learn(info, got.Sender.ToText(), self.Port())
         if peer.IsNull() return
         const asks = info.GetBooleanMemberWithDefault("announce", false) || info.GetBooleanMemberWithDefault("announcement", false)
-        if asks && self.Host().VisibleToEveryone() {
+        if asks && self.base.Host().VisibleToEveryone() {
             const owner = self.Clone()
             fibers.Start(fn() void capture($owner, $peer) { owner.RegisterWith(peer) })
         }
@@ -982,7 +982,7 @@ fn queryOf(message sharinghost.Exchange) cells.Map<String, String> {
         if middle < 0 { return cells.NullMap<String, String>() }
         const name = platform.UriUnescape(cells.Substring(pair, 0, middle), "") else { return cells.NullMap<String, String>() }
         const value = platform.UriUnescape(cells.Substring(pair, middle + 1, -1), "") else { return cells.NullMap<String, String>() }
-        found.Set(name, value)
+        found.Set($name, $value)
     }
     found
 }

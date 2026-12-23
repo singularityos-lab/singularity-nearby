@@ -391,7 +391,7 @@ struct Obex implements cells.Handle<Obex> {
                 false
             })
             const resume2 = resume.Clone()
-            self.SetCurrentQuestion(transfer.Clone())
+            self.SetCurrentQuestion(.Some(strings.Copy(transfer)))
             const answered2 = answered.Clone()
             const ok2 = ok.Clone()
             const resume23 = resume2.Clone()
@@ -412,7 +412,7 @@ struct Obex implements cells.Handle<Obex> {
         const folder = self.ReceiveFolder() if self.ReceiveFolder() != "" else UserConfigDefaultReceiveFolder()
         discard values.MakeDirectories(folder)
         const path = FilesUniquePath(folder, name)
-        self.Incoming().Set(transfer.Clone(), path + "\n" + label)
+        self.Incoming().Set(strings.Copy(transfer), path + "\n" + label)
         return .Some(strings.Copy(path))
     }
 
@@ -637,10 +637,12 @@ fn ObexBluetoothDevices() cells.List<cells.Map<String, appcore.Variant>> {
             const icon = dev.LookupValue("Icon", "s")
             const connected = dev.LookupValue("Connected", "b")
             if address.IsNull() continue
-            d.Set("address", address.GetString())
-            d.Set("name", alias.GetString() if !alias.IsNull() else address.GetString())
-            d.Set("icon", icon.GetString() + "-symbolic" if !icon.IsNull() else "bluetooth-symbolic")
-            d.Set("connected", !connected.IsNull() && connected.GetBoolean())
+            d.Set("address", appcore.VariantString(address.GetString()))
+            const called = alias.GetString() if !alias.IsNull() else address.GetString()
+            d.Set("name", appcore.VariantString(called))
+            const shown75 = icon.GetString() + "-symbolic" if !icon.IsNull() else "bluetooth-symbolic"
+            d.Set("icon", appcore.VariantString(shown75))
+            d.Set("connected", appcore.VariantBoolean(!connected.IsNull() && connected.GetBoolean()))
             result.Add(d.Clone())
         }
         break

@@ -247,7 +247,7 @@ struct NetChannel implements cells.Handle<NetChannel> {
             }
             match failure {
                 Some(e): {
-                    const result = .None
+                    const result Option<String> = .None
                     if !timeoutValue.IsCancelled() {
                         discard sit.RemoveSource(t)
                     }

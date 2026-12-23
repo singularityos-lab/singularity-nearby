@@ -535,7 +535,11 @@ struct LanProvider implements cells.Handle<LanProvider> {
         link.SetRelayed(relayed)
         self.Links().Set(strings.Copy(deviceId), link.Clone())
         const owner = self.Clone()
-        discard link.OnClosed(fn() void capture($owner) { discard owner.ForgetLink() })
+        const closing = link.Weak()
+        discard link.OnClosed(fn() void capture($owner, $closing) {
+            const over = closing.Get()
+            if !over.IsNull() { owner.ForgetLink(over) }
+        })
         link.Start(reader)
         self.EmitLinkReady(link)
         .Ok(true)

@@ -23,9 +23,9 @@ fn peopleIn(together Collab, session String) i32 {
 }
 
 test "only an invited person joins a session" {
-    const made = testService() else { return expect(false) }
+    const made = testService() else { panic("nothing came back") }
     const together = made.Collab()
-    const session = together.Share("", "Note", "Private", "snapshot", "edit", ":1.0") else { return expect(false) }
+    const session = together.Share("", "Note", "Private", "snapshot", "edit", ":1.0") else { panic("nothing came back") }
     giveAnswer(together, "other", session, true)
     expect(peopleIn(together, session) == 0)
     expect(together.Invite(session, "lan:peer").IsOk())
@@ -56,9 +56,9 @@ test "a session remembers who was invited" {
 }
 
 test "a whisper reaches the app and is not kept" {
-    const made = testService() else { return expect(false) }
+    const made = testService() else { panic("nothing came back") }
     const together = made.Collab()
-    const session = together.Share("", "Folder", "Shared", "snapshot", "view", ":1.0") else { return expect(false) }
+    const session = together.Share("", "Folder", "Shared", "snapshot", "view", ":1.0") else { panic("nothing came back") }
     expect(together.Invite(session, "lan:peer").IsOk())
     giveAnswer(together, "peer", session, true)
     const got = values.NewTextVar("")

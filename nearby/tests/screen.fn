@@ -99,7 +99,7 @@ fn pairedDevice(id String, name String, incoming String) Device {
 }
 
 fn carry(target SintyScreen, side Device, p Packet) void {
-    const copy = PacketParse(p.Serialize()) else { return expect(false) }
+    const copy = PacketParse(p.Serialize()) else { panic("nothing came back") }
     const to = target.Clone()
     const from = side.Clone()
     fibers.Start(fn() void capture($to, $from, $copy) {
@@ -213,7 +213,7 @@ fn screenRequest(token String) Packet {
 }
 
 test "screens are shown only with consent" {
-    const world = makeScene() else { return expect(false) }
+    const world = makeScene() else { panic("nothing came back") }
     expect(world.Core().IsCore() && !world.Core().CanView())
     expect(world.Viewer().CanView() && !world.Viewer().IsCore())
     expect(world.Core().CanShowOn(world.SeenByCore()) && world.Viewer().CanShowFrom(world.SeenByViewer()))

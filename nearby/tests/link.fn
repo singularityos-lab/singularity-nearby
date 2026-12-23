@@ -55,10 +55,10 @@ fn linkTo(peer UserConfig, pair tlsPair) Link {
 }
 
 test "a closed link forgets the device" {
-    const made = testService() else { return expect(false) }
-    const mine = testConfig("nearby-local") else { return expect(false) }
-    const peer = testConfig("nearby-peer") else { return expect(false) }
-    const pair = makePair(mine, peer) else { return expect(false) }
+    const made = testService() else { panic("nothing came back") }
+    const mine = testConfig("nearby-local") else { panic("nothing came back") }
+    const peer = testConfig("nearby-peer") else { panic("nothing came back") }
+    const pair = makePair(mine, peer) else { panic("nothing came back") }
     const link = linkTo(peer, pair)
     made.OnLink(link)
     expect(made.GetDevice(peer.DeviceId()).IsOk())
@@ -68,11 +68,11 @@ test "a closed link forgets the device" {
 }
 
 test "a new link takes the place of the old one" {
-    const made = testService() else { return expect(false) }
-    const mine = testConfig("nearby-local") else { return expect(false) }
-    const peer = testConfig("nearby-peer") else { return expect(false) }
-    const first = makePair(mine, peer) else { return expect(false) }
-    const second = makePair(mine, peer) else { return expect(false) }
+    const made = testService() else { panic("nothing came back") }
+    const mine = testConfig("nearby-local") else { panic("nothing came back") }
+    const peer = testConfig("nearby-peer") else { panic("nothing came back") }
+    const first = makePair(mine, peer) else { panic("nothing came back") }
+    const second = makePair(mine, peer) else { panic("nothing came back") }
     const a = linkTo(peer, first)
     made.OnLink(a)
     const b = linkTo(peer, second)

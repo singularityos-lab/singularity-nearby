@@ -259,6 +259,18 @@ struct RelayClient implements cells.Handle<RelayClient> {
         self.EmitStreamReady(streams.ConnectionFromDescriptor(pair.Other))
     }
 
+    /// Sends to the relay what the other end of the stream wrote, and ends the stream with it.
+    fn pumpOnce(self) void {
+        const pump = self.Pump()
+        if pump.IsNull() return
+        const data = pump.Read(values.IntOfU64(RelayClientChunk())) else { return }
+        if data.Size() == 0 {
+            self.DropStream()
+            return
+        }
+        if !self.Ws().IsNull() && self.Ws().IsOpen() { self.Ws().SendBinary(data) }
+    }
+
     fn DropStream(self) void {
         self.Backlog().Resize(0)
         self.SetSentFrom(0)

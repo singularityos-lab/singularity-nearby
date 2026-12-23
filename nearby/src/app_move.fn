@@ -1225,8 +1225,7 @@ struct MovePayload implements cells.Handle<MovePayload> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Serve(d, p, data, cancellable)
         const ways = self.sort.given() else { return .Err(noPayload()) }
         cells.Read(ways, fn(held givenPayload) Result<bool, values.Fault> capture(d, p, data) {
-            const run = held.serve
-            run(d, p, data)
+            runServe(held.serve, d, p, data)
         })
     }
 
@@ -1234,8 +1233,7 @@ struct MovePayload implements cells.Handle<MovePayload> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Fetch(d, p, limit, cancellable)
         const ways = self.sort.given() else { return .Err(noPayload()) }
         cells.Read(ways, fn(held givenPayload) Result<values.Octets, values.Fault> capture(d, p) {
-            const run = held.fetch
-            run(d, p)
+            runFetch(held.fetch, d, p)
         })
     }
 
@@ -1258,6 +1256,10 @@ struct givenPayload {
     serve fn(Device, Packet, values.Octets) Result<bool, values.Fault>
     fetch fn(Device, Packet) Result<values.Octets, values.Fault>
 }
+
+fn runServe(run fn(Device, Packet, values.Octets) Result<bool, values.Fault>, d Device, p Packet, data values.Octets) Result<bool, values.Fault> { run(d, p, data) }
+
+fn runFetch(run fn(Device, Packet) Result<values.Octets, values.Fault>, d Device, p Packet) Result<values.Octets, values.Fault> { run(d, p) }
 
 fn noPayload() values.Fault { values.NewFault("GLib.IOError.NOT_FOUND", "no payload") }
 

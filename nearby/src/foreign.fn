@@ -110,17 +110,17 @@ struct ForeignPeer implements cells.Handle<ForeignPeer> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("id", self.IdValue())
-        d.Set("name", self.Name())
-        d.Set("type", self.DeviceType())
-        d.Set("icon", DeviceIconFor(self.DeviceType()))
-        d.Set("reachable", true)
-        d.Set("paired", false)
-        d.Set("pair-state", "none")
-        d.Set("protocol", self.Protocol())
-        d.Set("address", self.Address())
-        d.Set("can-receive", true)
-        d.Set("plugins", cells.TextsOf(["share"]))
+        d.Set("id", appcore.VariantString(self.IdValue()))
+        d.Set("name", appcore.VariantString(self.Name()))
+        d.Set("type", appcore.VariantString(self.DeviceType()))
+        d.Set("icon", appcore.VariantString(DeviceIconFor(self.DeviceType())))
+        d.Set("reachable", appcore.VariantBoolean(true))
+        d.Set("paired", appcore.VariantBoolean(false))
+        d.Set("pair-state", appcore.VariantString("none"))
+        d.Set("protocol", appcore.VariantString(self.Protocol()))
+        d.Set("address", appcore.VariantString(self.Address()))
+        d.Set("can-receive", appcore.VariantBoolean(true))
+        d.Set("plugins", appcore.VariantStrv(cells.TextsOf(["share"])))
         return d
     }
 }

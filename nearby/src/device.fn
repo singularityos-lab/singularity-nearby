@@ -100,13 +100,13 @@ struct SmsMessage implements cells.Handle<SmsMessage> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("id", self.IdValue())
-        d.Set("thread", self.Thread())
-        d.Set("body", self.Body())
-        d.Set("address", self.Address())
-        d.Set("date", self.Date())
-        d.Set("outgoing", self.Kind() == 2)
-        d.Set("read", self.Read())
+        d.Set("id", appcore.VariantInt64(self.IdValue()))
+        d.Set("thread", appcore.VariantInt64(self.Thread()))
+        d.Set("body", appcore.VariantString(self.Body()))
+        d.Set("address", appcore.VariantString(self.Address()))
+        d.Set("date", appcore.VariantInt64(self.Date()))
+        d.Set("outgoing", appcore.VariantBoolean(self.Kind() == 2))
+        d.Set("read", appcore.VariantBoolean(self.Read()))
         return d
     }
 }
@@ -212,18 +212,18 @@ struct MediaPlayer implements cells.Handle<MediaPlayer> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("name", self.Name())
-        d.Set("title", self.Title())
-        d.Set("artist", self.Artist())
-        d.Set("album", self.Album())
-        d.Set("playing", self.Playing())
-        d.Set("can-play", self.CanPlay())
-        d.Set("can-pause", self.CanPause())
-        d.Set("can-next", self.CanNext())
-        d.Set("can-previous", self.CanPrevious())
-        d.Set("length", self.Length())
-        d.Set("position", self.Position())
-        d.Set("volume", self.Volume())
+        d.Set("name", appcore.VariantString(self.Name()))
+        d.Set("title", appcore.VariantString(self.Title()))
+        d.Set("artist", appcore.VariantString(self.Artist()))
+        d.Set("album", appcore.VariantString(self.Album()))
+        d.Set("playing", appcore.VariantBoolean(self.Playing()))
+        d.Set("can-play", appcore.VariantBoolean(self.CanPlay()))
+        d.Set("can-pause", appcore.VariantBoolean(self.CanPause()))
+        d.Set("can-next", appcore.VariantBoolean(self.CanNext()))
+        d.Set("can-previous", appcore.VariantBoolean(self.CanPrevious()))
+        d.Set("length", appcore.VariantInt64(self.Length()))
+        d.Set("position", appcore.VariantInt64(self.Position()))
+        d.Set("volume", appcore.VariantInt32(self.Volume()))
         return d
     }
 }
@@ -330,15 +330,15 @@ struct PhoneNotification implements cells.Handle<PhoneNotification> {
 
     fn ToDict(self) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("key", self.Key())
-        d.Set("app", self.AppName())
-        d.Set("title", self.Title())
-        d.Set("text", self.Text())
-        d.Set("icon", self.IconPath())
-        d.Set("can-reply", self.ReplyId() != "")
-        d.Set("clearable", self.Clearable())
-        d.Set("actions", self.Actions())
-        d.Set("time", self.Time())
+        d.Set("key", appcore.VariantString(self.Key()))
+        d.Set("app", appcore.VariantString(self.AppName()))
+        d.Set("title", appcore.VariantString(self.Title()))
+        d.Set("text", appcore.VariantString(self.Text()))
+        d.Set("icon", appcore.VariantString(self.IconPath()))
+        d.Set("can-reply", appcore.VariantBoolean(self.ReplyId() != ""))
+        d.Set("clearable", appcore.VariantBoolean(self.Clearable()))
+        d.Set("actions", appcore.VariantStrv(self.Actions()))
+        d.Set("time", appcore.VariantInt64(self.Time()))
         return d
     }
 }
@@ -616,36 +616,38 @@ struct Device implements cells.Handle<Device> {
 
     fn ToDict(self, system SystemConfig) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("id", self.IdValue())
-        d.Set("name", self.ContactName() if self.ContactName() != "" && !self.Paired() else self.Name())
-        d.Set("type", self.DeviceType())
-        d.Set("relayed", self.Relayed())
-        d.Set("can-receive", self.CanReceive())
-        d.Set("protocol", "sinty" if self.Visibility() != "" else "kdeconnect")
-        d.Set("icon", DeviceIconFor(self.DeviceType()))
-        d.Set("reachable", self.Reachable())
-        d.Set("paired", self.Paired())
-        d.Set("pair-state", self.PairState().ToId())
-        d.Set("verification", self.Verification())
-        d.Set("battery", self.Battery())
-        d.Set("charging", self.Charging())
-        d.Set("in-use", self.InUse())
-        d.Set("active-at", self.ActiveAt())
-        d.Set("address", self.Address())
-        d.Set("always-allow-files", !self.Record().IsNull() && self.Record().AlwaysAllowFiles())
+        d.Set("id", appcore.VariantString(self.IdValue()))
+        const shown32 = self.ContactName() if self.ContactName() != "" && !self.Paired() else self.Name()
+        d.Set("name", appcore.VariantString(shown32))
+        d.Set("type", appcore.VariantString(self.DeviceType()))
+        d.Set("relayed", appcore.VariantBoolean(self.Relayed()))
+        d.Set("can-receive", appcore.VariantBoolean(self.CanReceive()))
+        const shown36 = "sinty" if self.Visibility() != "" else "kdeconnect"
+        d.Set("protocol", appcore.VariantString(shown36))
+        d.Set("icon", appcore.VariantString(DeviceIconFor(self.DeviceType())))
+        d.Set("reachable", appcore.VariantBoolean(self.Reachable()))
+        d.Set("paired", appcore.VariantBoolean(self.Paired()))
+        d.Set("pair-state", appcore.VariantString(self.PairState().ToId()))
+        d.Set("verification", appcore.VariantString(self.Verification()))
+        d.Set("battery", appcore.VariantInt32(self.Battery()))
+        d.Set("charging", appcore.VariantBoolean(self.Charging()))
+        d.Set("in-use", appcore.VariantBoolean(self.InUse()))
+        d.Set("active-at", appcore.VariantInt64(self.ActiveAt()))
+        d.Set("address", appcore.VariantString(self.Address()))
+        d.Set("always-allow-files", appcore.VariantBoolean(!self.Record().IsNull() && self.Record().AlwaysAllowFiles()))
         var enabled = cells.Texts()
         for p in DevicePlugins().Items() {
             if self.PluginEnabled(p, system) {
                 enabled.Add(strings.Copy(p))
             }
         }
-        d.Set("plugins", enabled.Clone())
-        d.Set("supports-sms", self.Incoming().Size() == 0 || self.Incoming().Contains(PacketSmsRequest()))
-        d.Set("supports-sinty-ai", SintyAiSupportedBy(self.Incoming()))
-        d.Set("supports-find", self.Incoming().Size() == 0 || self.Incoming().Contains(PacketFindmyphone()))
-        d.Set("supports-media", self.Players().Size() > 0)
-        d.Set("has-conversations", self.Threads().Size() > 0)
-        d.Set("notification-count", self.Notifications().Size())
+        d.Set("plugins", appcore.VariantStrv(enabled.Clone()))
+        d.Set("supports-sms", appcore.VariantBoolean(self.Incoming().Size() == 0 || self.Incoming().Contains(PacketSmsRequest())))
+        d.Set("supports-sinty-ai", appcore.VariantBoolean(SintyAiSupportedBy(self.Incoming())))
+        d.Set("supports-find", appcore.VariantBoolean(self.Incoming().Size() == 0 || self.Incoming().Contains(PacketFindmyphone())))
+        d.Set("supports-media", appcore.VariantBoolean(self.Players().Size() > 0))
+        d.Set("has-conversations", appcore.VariantBoolean(self.Threads().Size() > 0))
+        d.Set("notification-count", appcore.VariantInt32(self.Notifications().Size()))
         return d
     }
 }

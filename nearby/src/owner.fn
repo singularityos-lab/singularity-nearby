@@ -2,6 +2,7 @@ package main
 
 import sinty.appcore
 import sinty.cells
+import sinty.fibers
 import sinty.platform
 import sinty.values
 import sit
@@ -79,7 +80,7 @@ struct Owner implements cells.Handle<Owner> {
             }
             self.SetMonitor(got.Clone())
             const owner2 = self.Clone()
-            self.Monitor().OnChanged(fn() void capture($owner2) {
+            discard self.Monitor().OnChanged(fn(_file platform.File, _other platform.File, _change platform.FileChange) void capture($owner2) {
                 if owner2.Reload() != 0 {
                     discard sit.RemoveSource(owner2.Reload())
                 }
@@ -105,7 +106,7 @@ struct Owner implements cells.Handle<Owner> {
         }
         const asking = link.Clone()
         const owner3 = self.Clone()
-        self.SetWatch(WatchBusName(link, OwnerWatchAccountsBus(), fn(there bool) void capture($asking, $owner3) {
+        self.SetWatch(WatchBusName(link, OwnerAccountsBus(), fn(there bool) void capture($asking, $owner3) {
             if !there {
                 owner3.UseEmail("")
                 return

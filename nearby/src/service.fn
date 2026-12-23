@@ -1416,7 +1416,7 @@ struct Service implements cells.Handle<Service> {
             if d.PluginEnabled("findmyphone", self.System()) {
                 const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
                 hints.Set("urgency", VariantByte(2))
-                hints.Set("sound-name", "phone-incoming-call")
+                hints.Set("sound-name", appcore.VariantString("phone-incoming-call"))
                 const owner = self.Clone()
                 const d2 = d.Clone()
                 const hints2 = hints.Clone()
@@ -1734,11 +1734,11 @@ struct Service implements cells.Handle<Service> {
         }
         const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
         if n.IconPath() != "" {
-            hints.Set("image-path", n.IconPath())
+            hints.Set("image-path", appcore.VariantString(n.IconPath()))
         }
-        hints.Set("x-singularity-nearby-device", d.IdValue())
+        hints.Set("x-singularity-nearby-device", appcore.VariantString(d.IdValue()))
         if n.ReplyId() != "" {
-            hints.Set("x-kde-reply-placeholder-text", i18n.Fill1(i18n.TrIn("singularity-nearby", "Reply on %s"), d.Name()))
+            hints.Set("x-kde-reply-placeholder-text", appcore.VariantString(i18n.Fill1(i18n.TrIn("singularity-nearby", "Reply on %s"), d.Name())))
         }
         const summary = n.Title() if n.Title() != "" else n.AppName()
         const previous = n.LocalId()
@@ -2347,19 +2347,19 @@ struct Service implements cells.Handle<Service> {
 
     fn Describe(self, d Device) cells.Map<String, appcore.Variant> {
         const dict = d.ToDict(self.System())
-        dict.Set("can-show-desktop-on", self.Screen().CanShowOn(d))
-        dict.Set("can-show-desktop-of", self.Screen().CanShowFrom(d))
-        dict.Set("showing-desktop-of", self.Screen().Showing(d))
-        dict.Set("can-move-apps", self.AppMove().CanMoveTo(d))
-        dict.Set("can-show-apps", self.AppCast().CanCastTo(d))
-        dict.Set("can-share-input", self.Input().CanPlace(d))
+        dict.Set("can-show-desktop-on", appcore.VariantBoolean(self.Screen().CanShowOn(d)))
+        dict.Set("can-show-desktop-of", appcore.VariantBoolean(self.Screen().CanShowFrom(d)))
+        dict.Set("showing-desktop-of", appcore.VariantBoolean(self.Screen().Showing(d)))
+        dict.Set("can-move-apps", appcore.VariantBoolean(self.AppMove().CanMoveTo(d)))
+        dict.Set("can-show-apps", appcore.VariantBoolean(self.AppCast().CanCastTo(d)))
+        dict.Set("can-share-input", appcore.VariantBoolean(self.Input().CanPlace(d)))
         const place = self.Input().PlaceOf(d)
         if !place.IsNull() {
-            dict.Set("input-output", place.Output())
-            dict.Set("input-side", place.Side())
-            dict.Set("input-start", place.Start())
-            dict.Set("input-end", place.End())
-            dict.Set("input-state", place.State())
+            dict.Set("input-output", appcore.VariantString(place.Output()))
+            dict.Set("input-side", appcore.VariantString(place.Side()))
+            dict.Set("input-start", appcore.VariantInt32(place.Start()))
+            dict.Set("input-end", appcore.VariantInt32(place.End()))
+            dict.Set("input-state", appcore.VariantString(place.State()))
         }
         return dict
     }
@@ -2621,8 +2621,10 @@ struct Service implements cells.Handle<Service> {
             const tid2 = strings.Copy(tid3)
             var failure Option<values.Fault> = .None
             while true {
-                const outcome = proto2.Send(peer2, files2, text2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($owner, $tid2) {
-                    owner.EmitTransferProgress(tid2, done, total)
+                const telling = owner.Clone()
+                const told = strings.Copy(tid2)
+                const outcome = proto2.Send(peer2, files2, text2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($telling, $told) {
+                    telling.EmitTransferProgress(told, done, total)
                 }))
                 const done = outcome else fault {
                     failure = .Some(fault)
@@ -2660,8 +2662,10 @@ struct Service implements cells.Handle<Service> {
             const tid2 = strings.Copy(tid3)
             var failure Option<values.Fault> = .None
             while true {
-                const outcome = owner2.Bond().SendFiles(d2, files2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($owner, $tid2) {
-                    owner.EmitTransferProgress(tid2, done, total)
+                const telling = owner.Clone()
+                const told = strings.Copy(tid2)
+                const outcome = owner2.Bond().SendFiles(d2, files2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($telling, $told) {
+                    telling.EmitTransferProgress(told, done, total)
                 }))
                 const done = outcome else fault {
                     failure = .Some(fault)
@@ -3027,9 +3031,9 @@ struct Service implements cells.Handle<Service> {
         var result = cells.Handles<cells.Map<String, appcore.Variant>>()
         for c in self.Config().Commands().Items() {
             const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-            d.Set("key", c.Key())
-            d.Set("name", c.Name())
-            d.Set("command", c.Command())
+            d.Set("key", appcore.VariantString(c.Key()))
+            d.Set("name", appcore.VariantString(c.Name()))
+            d.Set("command", appcore.VariantString(c.Command()))
             result.Add(d.Clone())
         }
         return .Ok(result.Copy())

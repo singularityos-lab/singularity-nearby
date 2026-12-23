@@ -77,7 +77,7 @@ fn NetifList() cells.List<String> {
     // SAFETY: the answer is freed once.
     unsafe {
         for line in cells.Split(texts.TextFromMalloc(interfaceList()), "\n", 0).Items() {
-            if line != "" { found.Add(line) }
+            if line != "" { found.Add($line) }
         }
     }
     found

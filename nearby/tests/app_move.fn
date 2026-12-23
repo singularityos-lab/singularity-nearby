@@ -126,7 +126,7 @@ struct moveWorld {
     fn Deliver(self, from moveSide, target Device, p Packet) void {
         const to = self.sides.At(target.IdValue())
         const seen = to.Peers().Get(from.Key()) else { return }
-        const copy = PacketParse(p.Serialize()) else { return expect(false) }
+        const copy = PacketParse(p.Serialize()) else { panic("nothing came back") }
         copy.SetPayloadSize(p.PayloadSize())
         copy.SetPayloadPort(p.PayloadPort())
         fibers.Start(fn() void capture($to, $seen, $copy) {
@@ -302,9 +302,9 @@ test "an app moves only between paired devices and as it was" {
     const world = moveWorld { folder = testFolder("nearby-move") sides = cells.TextMap<moveSide>(fn(value moveSide) moveSide { value.Clone() }) }
     putFile(values.JoinPath([strings.Copy(world.folder), "share", "applications", moveApp() + ".desktop"]), "[Desktop Entry]\nType=Application\nName=Move Test\nExec=true\n")
     discard platform.SetEnvironment("XDG_DATA_DIRS", values.JoinPath([strings.Copy(world.folder), "share"]), true)
-    const laptop = world.Make("laptop", "Top secret plan, unsaved line", cells.TextsOf(["~/Documents/plan.txt"]), false) else { return expect(false) }
-    const studio = world.Make("studio", "", cells.Texts(), false) else { return expect(false) }
-    const stranger = world.Make("stranger", "", cells.Texts(), false) else { return expect(false) }
+    const laptop = world.Make("laptop", "Top secret plan, unsaved line", cells.TextsOf(["~/Documents/plan.txt"]), false) else { panic("nothing came back") }
+    const studio = world.Make("studio", "", cells.Texts(), false) else { panic("nothing came back") }
+    const stranger = world.Make("stranger", "", cells.Texts(), false) else { panic("nothing came back") }
     meet(laptop, studio, true)
     meet(studio, laptop, true)
     meet(stranger, studio, true)
@@ -343,7 +343,7 @@ test "an app moves only between paired devices and as it was" {
     expect(studio.Restores() == 0 && !values.FileExists(outside))
     offerRaw(laptop, studio, "absolute-transfer-01", sealBundle(laptop, studio, "absolute-transfer-01", now, oneFile(outside, "owned")))
     expect(studio.Restores() == 0 && !values.FileExists(outside))
-    const linked = streams.NewSubprocess(cells.TextsOf(["ln", "-s", values.JoinPath([strings.Copy(world.folder), "studio"]), values.JoinPath([studio.Home(), "Link"])]), 0) else { return expect(false) }
+    const linked = streams.NewSubprocess(cells.TextsOf(["ln", "-s", values.JoinPath([strings.Copy(world.folder), "studio"]), values.JoinPath([studio.Home(), "Link"])]), 0) else { panic("nothing came back") }
     discard linked.Wait(streams.NoCancellable())
     offerRaw(laptop, studio, "symlink-transfer-001", sealBundle(laptop, studio, "symlink-transfer-001", now, oneFile("~/Link/escaped.txt", "owned")))
     expect(studio.Restores() == 0 && !values.FileExists(outside))
@@ -379,8 +379,8 @@ test "an app moves only between paired devices and as it was" {
     expect(runMove(laptop, studio) != "" && laptop.Releases() == 0)
     laptop.Move().DisconnectHandler(forger)
 
-    const phone = world.Make("phone", "Note typed on the phone", cells.Texts(), true) else { return expect(false) }
-    const tablet = world.Make("tablet", "", cells.Texts(), true) else { return expect(false) }
+    const phone = world.Make("phone", "Note typed on the phone", cells.Texts(), true) else { panic("nothing came back") }
+    const tablet = world.Make("tablet", "", cells.Texts(), true) else { panic("nothing came back") }
     meet(phone, tablet, true)
     meet(tablet, phone, true)
     world.Reset()

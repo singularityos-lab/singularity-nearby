@@ -7,10 +7,6 @@ import sinty.fibers
 import sinty.i18n
 import sinty.values
 
-struct runningService {
-    held Option<Service>
-}
-
 fn terminateSignal() i32 { 15 }
 
 fn interruptSignal() i32 { 2 }
@@ -61,13 +57,9 @@ fn main(args [String]) i32 {
         values.Warn("nearby: lost or could not own dev.sinty.Nearby")
         return 0
     }
-    const running = cells.NewCell(runningService { held = .None })
-    match serveOn(link, config, system) {
-        Ok(made): running.Edit(fn(&data runningService) void capture(made) { data.held = .Some(made.Clone()) })
-        Err(e): {
-            values.Warn("nearby: cannot start: " + e.Message)
-            return 0
-        }
+    const running = serveOn(link, config, system) else e {
+        values.Warn("nearby: cannot start: " + e.Message)
+        return 0
     }
     const lost = loop.Clone()
     discard link.Bus().OwnNameWith("dev.sinty.Nearby", 0, fn() void capture($lost) {
@@ -79,11 +71,6 @@ fn main(args [String]) i32 {
     const stopped = loop.Clone()
     discard sinty.WatchUnixSignal(interruptSignal(), fn() void capture($stopped) { stopped.Quit() })
     loop.Run()
-    running.Edit(fn(&data runningService) void {
-        match data.held {
-            Some(made): made.Collab().SaveNow()
-            None: {}
-        }
-    })
+    running.Collab().SaveNow()
     0
 }

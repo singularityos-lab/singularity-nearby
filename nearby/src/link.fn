@@ -133,6 +133,14 @@ struct linkData {
     closedEvent cells.Signal<bool>
 }
 
+struct weakLink {
+    cell cells.Weak<linkData>
+
+    fn Clone(self) weakLink { weakLink { cell = self.cell.Clone() } }
+
+    fn Get(self) Link { Link { cell = self.cell.Get() } }
+}
+
 struct Link implements cells.Handle<Link> {
     cell cells.Cell<linkData>
 
@@ -143,6 +151,8 @@ struct Link implements cells.Handle<Link> {
     fn IsNull(self) bool { self.cell.IsNull() }
 
     fn Id(self) u64 { self.cell.Id() }
+
+    fn Weak(self) weakLink { weakLink { cell = self.cell.Weak() } }
 
     fn Reader(self) streams.InputStream { cells.Read(self.cell, fn(data linkData) streams.InputStream { data.reader.Clone() }) }
 

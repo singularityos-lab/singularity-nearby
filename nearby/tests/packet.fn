@@ -39,7 +39,7 @@ test "a packet survives being written and read" {
     p.SetPayloadPort(1739)
     const line = p.Serialize()
     expect(strings.EndsWith(line, "\n") && cells.IndexOfChar(line, 10, 0) == cells.Length(line) - 1)
-    const q = PacketParse(line) else { return expect(false) }
+    const q = PacketParse(line) else { panic("nothing came back") }
     expect(q.PacketType() == PacketShare())
     expect(cells.IsText(q.GetString("filename", .None), "photo \"1\".jpg"))
     expect(q.GetInt("numberOfFiles", 0) == 2 && q.GetBool("open", false))
@@ -49,15 +49,15 @@ test "a packet survives being written and read" {
 }
 
 test "a packet without a port has no payload" {
-    const q = PacketParse("{\"id\":1,\"type\":\"kdeconnect.ping\",\"body\":{}}") else { return expect(false) }
+    const q = PacketParse("{\"id\":1,\"type\":\"kdeconnect.ping\",\"body\":{}}") else { panic("nothing came back") }
     expect(!q.HasPayload() && q.PayloadSize() == -1 && !strings.Contains(q.Serialize(), "payloadSize"))
-    const r = PacketParse("{\"id\":1,\"type\":\"kdeconnect.share.request\",\"body\":{},\"payloadSize\":10}") else { return expect(false) }
+    const r = PacketParse("{\"id\":1,\"type\":\"kdeconnect.share.request\",\"body\":{},\"payloadSize\":10}") else { panic("nothing came back") }
     expect(!r.HasPayload())
 }
 
 test "values of another type are understood" {
     const line = "{\"id\":\"1518846484880\",\"type\":\"kdeconnect.battery\",\"body\":{\"currentCharge\":\"57\",\"isCharging\":1,\"x\":2.0}}"
-    const q = PacketParse(line) else { return expect(false) }
+    const q = PacketParse(line) else { panic("nothing came back") }
     expect(q.IdValue() == 1518846484880)
     expect(q.GetInt("currentCharge", 0) == 57 && q.GetBool("isCharging", false) && q.GetInt("x", 0) == 2)
     expect(q.GetInt("missing", 7) == 7 && cells.IsText(q.GetString("missing", .Some("d")), "d") && q.GetStrv("missing").Size() == 0)
@@ -96,13 +96,13 @@ test "both sides show the same pairing code" {
 }
 
 test "a made certificate names the device" {
-    const pair = CertsGenerate("0123456789abcdef0123456789abcdef") else { return expect(false) }
+    const pair = CertsGenerate("0123456789abcdef0123456789abcdef") else { panic("nothing came back") }
     expect(strings.StartsWith(pair.CertPem, "-----BEGIN CERTIFICATE-----") && strings.Contains(pair.KeyPem, "PRIVATE KEY"))
-    const name = CertsCommonName(pair.CertPem) else { return expect(false) }
+    const name = CertsCommonName(pair.CertPem) else { panic("nothing came back") }
     expect(name == "0123456789abcdef0123456789abcdef")
-    const der = CertsPublicKeyDer(pair.CertPem) else { return expect(false) }
+    const der = CertsPublicKeyDer(pair.CertPem) else { panic("nothing came back") }
     expect(der.Size() > 60)
-    const read = streams.CertificateFromPem(pair.CertPem + "\n" + pair.KeyPem) else { return expect(false) }
+    const read = streams.CertificateFromPem(pair.CertPem + "\n" + pair.KeyPem) else { panic("nothing came back") }
     expect(!read.IsNull())
 }
 
