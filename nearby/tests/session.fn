@@ -1,0 +1,43 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.platform
+import sinty.streams
+import sinty.values
+
+/// Starts a bus only for these tests, once, and returns the connection to it.
+fn testLink() Result<appcore.BusLink, values.Fault> {
+    if cells.OrEmpty(values.EnvironmentText("NEARBY_TEST_BUS")) == "" {
+        const launcher = streams.NewSubprocessLauncher(streams.StdoutPipe())
+        launcher.SetDeathSignal(15)
+        const daemon = launcher.Spawnv(cells.TextsOf(["dbus-daemon", "--session", "--nofork", "--print-address"])) else fault { return .Err(fault) }
+        const line = daemon.StdoutPipe().ReadLine(streams.NoCancellable()) else fault { return .Err(fault) }
+        const address = cells.OrEmpty(line)
+        discard platform.SetEnvironment("DBUS_SESSION_BUS_ADDRESS", address, true)
+        discard platform.SetEnvironment("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/bus", true)
+        discard platform.SetEnvironment("NEARBY_TEST_BUS", address, true)
+        discard platform.SetEnvironment("SINGULARITY_NEARBY_HISTORY", values.JoinPath([testFolder("nearby-state"), "history.json"]), true)
+    }
+    ConnectBus(false)
+}
+
+/// Turns the main loop until something is true, at most for some milliseconds.
+fn waitUntil(milliseconds i32, done fn() bool) bool {
+    const end = values.MonotonicMicros() + i64.From(milliseconds) * 1000
+    while !done() {
+        if values.MonotonicMicros() > end { return false }
+        fibers.Sleep(5)
+    }
+    true
+}
+
+/// Makes the service that a test asks, with settings of its own.
+fn testService() Result<Service, values.Fault> {
+    const link = testLink() else fault { return .Err(fault) }
+    const config = NewUserConfig(testFolder("nearby-service"))
+    const loaded = config.Load() else fault { return .Err(fault) }
+    discard loaded
+    NewService(link, config, NewSystemConfig())
+}

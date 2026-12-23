@@ -1,0 +1,87 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.streams
+import sinty.values
+
+struct tlsPair {
+    server streams.IOStream
+    client streams.IOStream
+}
+
+fn testConfig(name String) Result<UserConfig, values.Fault> {
+    const config = NewUserConfig(testFolder(name))
+    const loaded = config.Load() else fault { return .Err(fault) }
+    discard loaded
+    .Ok(config)
+}
+
+/// Connects two ends on the loopback and agrees on TLS.
+fn makePair(own1 UserConfig, peer UserConfig) Result<tlsPair, values.Fault> {
+    const listener = streams.ListenOn("127.0.0.1", 0) else fault { return .Err(fault) }
+    const mine = TlsOwnCertificate(own1) else fault { return .Err(fault) }
+    const theirs = TlsOwnCertificate(peer) else fault { return .Err(fault) }
+    const held = values.NewVar<streams.IOStream>(streams.NoIOStream(), fn(value streams.IOStream) streams.IOStream { value.Clone() })
+    const taken = held.Clone()
+    const door = listener.Clone()
+    fibers.Start(fn() void capture($taken, $door, $mine) {
+        const plain = door.Accept(streams.NoCancellable()) else { return }
+        const secure = TlsHandshake(plain, true, mine, .None, streams.NoCancellable()) else { return }
+        taken.Set(secure)
+    })
+    const out = streams.NewSocketClient().Connect(streams.HostAddress("127.0.0.1", values.UshortOfI32(listener.Port())), streams.NoCancellable()) else fault { return .Err(fault) }
+    const client = TlsHandshake(out, false, theirs, .None, streams.NoCancellable()) else fault { return .Err(fault) }
+    const ready = waitUntil(10000, fn() bool capture(held) { !held.Get().IsNull() })
+    listener.Stop()
+    if !ready { return .Err(values.NewFault("GLib.IOError.TIMED_OUT", "the TLS handshake did not finish")) }
+    .Ok(tlsPair { server = held.Get() client = client })
+}
+
+fn peerIdentity(peer UserConfig) Packet {
+    const p = NewPacket(PacketIdentity(), jsondoc.NewObject())
+    discard p.SetString("deviceId", peer.DeviceId())
+    discard p.SetString("deviceName", "Peer")
+    discard p.SetString("deviceType", "desktop")
+    discard p.SetInt("protocolVersion", i64.From(PacketProtocolVersion()))
+    p
+}
+
+fn linkTo(peer UserConfig, pair tlsPair) Link {
+    const link = NewLink(peer.DeviceId(), pair.server, AddressFromText("127.0.0.1"), peerIdentity(peer))
+    link.Start()
+    link
+}
+
+test "a closed link forgets the device" {
+    const made = testService() else { return expect(false) }
+    const mine = testConfig("nearby-local") else { return expect(false) }
+    const peer = testConfig("nearby-peer") else { return expect(false) }
+    const pair = makePair(mine, peer) else { return expect(false) }
+    const link = linkTo(peer, pair)
+    made.OnLink(link)
+    expect(made.GetDevice(peer.DeviceId()).IsOk())
+    link.Close()
+    discard pair.client.Close(streams.NoCancellable())
+    expect(waitUntil(5000, fn() bool capture(made, peer) { !made.GetDevice(peer.DeviceId()).IsOk() }))
+}
+
+test "a new link takes the place of the old one" {
+    const made = testService() else { return expect(false) }
+    const mine = testConfig("nearby-local") else { return expect(false) }
+    const peer = testConfig("nearby-peer") else { return expect(false) }
+    const first = makePair(mine, peer) else { return expect(false) }
+    const second = makePair(mine, peer) else { return expect(false) }
+    const a = linkTo(peer, first)
+    made.OnLink(a)
+    const b = linkTo(peer, second)
+    made.OnLink(b)
+    expect(!a.Open() && b.Open())
+    discard first.client.Close(streams.NoCancellable())
+    fibers.Sleep(100)
+    expect(made.GetDevice(peer.DeviceId()).IsOk())
+    b.Close()
+    discard second.client.Close(streams.NoCancellable())
+    expect(waitUntil(5000, fn() bool capture(made, peer) { !made.GetDevice(peer.DeviceId()).IsOk() }))
+}

@@ -1,0 +1,89 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.values
+import std.text as strings
+
+fn giveAnswer(together Collab, person String, session String, accepted bool) void {
+    const m = jsondoc.NewObject()
+    m.SetStringMember("t", "answer")
+    m.SetStringMember("session", session)
+    m.SetBooleanMember("accept", accepted)
+    together.Lan().base.EmitReceived(person, m)
+}
+
+/// Returns how many people are in a session, or -1 when there is no such session.
+fn peopleIn(together Collab, session String) i32 {
+    const list = together.ListSessions() else { return -1 }
+    for s in list.Items() {
+        if s.At("id").GetString() == session { return s.At("people-ids").GetStrv().Size() }
+    }
+    -1
+}
+
+test "only an invited person joins a session" {
+    const made = testService() else { return expect(false) }
+    const together = made.Collab()
+    const session = together.Share("", "Note", "Private", "snapshot", "edit", ":1.0") else { return expect(false) }
+    giveAnswer(together, "other", session, true)
+    expect(peopleIn(together, session) == 0)
+    expect(together.Invite(session, "lan:peer").IsOk())
+    giveAnswer(together, "other", session, true)
+    expect(peopleIn(together, session) == 0)
+    giveAnswer(together, "peer", session, true)
+    expect(peopleIn(together, session) == 1)
+    expect(together.RemovePerson(session, "lan:peer").IsOk())
+    giveAnswer(together, "peer", session, true)
+    expect(peopleIn(together, session) == 0)
+    expect(together.Invite(session, "lan:peer").IsOk())
+    giveAnswer(together, "peer", session, false)
+    giveAnswer(together, "peer", session, true)
+    expect(peopleIn(together, session) == 0)
+}
+
+test "a session remembers who was invited" {
+    const s = NewCollabSession()
+    s.SetIdValue("session")
+    s.SetKind("Note")
+    s.SetTitle("Private")
+    s.SetRole("edit")
+    s.SetHost("")
+    s.SetHostName("Host")
+    s.Pending().Add("lan:peer")
+    const restored = CollabSessionFromJson(s.ToJson())
+    expect(restored.Pending().Size() == 1 && restored.Pending().At(0) == "lan:peer")
+}
+
+test "a whisper reaches the app and is not kept" {
+    const made = testService() else { return expect(false) }
+    const together = made.Collab()
+    const session = together.Share("", "Folder", "Shared", "snapshot", "view", ":1.0") else { return expect(false) }
+    expect(together.Invite(session, "lan:peer").IsOk())
+    giveAnswer(together, "peer", session, true)
+    const got = values.NewTextVar("")
+    const heard = got.Clone()
+    const wanted = strings.Copy(session)
+    const id = together.OnReceived(fn(sid String, author String, data String) void capture($heard, $wanted) {
+        if sid == wanted { heard.Set(strings.Copy(data)) }
+    })
+    const w = jsondoc.NewObject()
+    w.SetStringMember("t", "w")
+    w.SetStringMember("session", session)
+    w.SetStringMember("data", "{\"want\":\"a.txt\"}")
+    together.Lan().base.EmitReceived("peer", w)
+    expect(got.Get() == "{\"want\":\"a.txt\"}")
+    got.Set("")
+    w.SetStringMember("session", "other")
+    together.Lan().base.EmitReceived("peer", w)
+    expect(got.Get() == "")
+    w.SetStringMember("session", session)
+    together.Lan().base.EmitReceived("stranger", w)
+    expect(got.Get() == "")
+    expect(together.Whisper(session, "{\"chunk\":0}").IsOk())
+    var snapshot = ""
+    var ops = cells.Texts()
+    expect(together.Replay(session, &snapshot, &ops).IsOk())
+    expect(ops.Size() == 0)
+    together.DisconnectHandler(id)
+}

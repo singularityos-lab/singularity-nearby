@@ -1,0 +1,280 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn screenId() String { "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c" }
+
+fn testCoreId() String { "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0" }
+
+/// What the made up core and the two sides of the tests saw.
+struct sceneData {
+    names cells.List<String>
+    admitted i32
+    coreAsked i32
+    viewerAsked i32
+    answers bool
+    holds bool
+    held NotificationAction
+    failures cells.List<String>
+    core SintyScreen
+    viewer SintyScreen
+    seenByCore Device
+    seenByViewer Device
+    log String
+}
+
+struct scene {
+    cell cells.Cell<sceneData>
+
+    fn Clone(self) scene { scene { cell = self.cell.Clone() } }
+
+    fn Core(self) SintyScreen { cells.Read(self.cell, fn(data sceneData) SintyScreen { data.core.Clone() }) }
+
+    fn Viewer(self) SintyScreen { cells.Read(self.cell, fn(data sceneData) SintyScreen { data.viewer.Clone() }) }
+
+    fn SeenByCore(self) Device { cells.Read(self.cell, fn(data sceneData) Device { data.seenByCore.Clone() }) }
+
+    fn SeenByViewer(self) Device { cells.Read(self.cell, fn(data sceneData) Device { data.seenByViewer.Clone() }) }
+
+    fn Held(self) NotificationAction { cells.Read(self.cell, fn(data sceneData) NotificationAction { data.held.Clone() }) }
+
+    fn Names(self) cells.List<String> { cells.Read(self.cell, fn(data sceneData) cells.List<String> { data.names.Clone() }) }
+
+    fn Failures(self) cells.List<String> { cells.Read(self.cell, fn(data sceneData) cells.List<String> { data.failures.Clone() }) }
+
+    fn Admitted(self) i32 { cells.Read(self.cell, fn(data sceneData) i32 { data.admitted }) }
+
+    fn CoreAsked(self) i32 { cells.Read(self.cell, fn(data sceneData) i32 { data.coreAsked }) }
+
+    fn ViewerAsked(self) i32 { cells.Read(self.cell, fn(data sceneData) i32 { data.viewerAsked }) }
+
+    fn LogPath(self) String { cells.Read(self.cell, fn(data sceneData) String { strings.Copy(data.log) }) }
+
+    fn Calls(self) String {
+        const data = values.ReadFile(self.LogPath()) else { return "" }
+        data.Text()
+    }
+
+    fn ForgetCalls(self) void { discard values.WriteFile(self.LogPath(), values.OctetsOfText("")) }
+
+    fn Showing(self) bool { self.Viewer().Showing(self.SeenByViewer()) }
+
+    fn StartOver(self) void {
+        self.Names().Clear()
+        self.cell.Edit(fn(&data sceneData) void {
+            data.admitted = 0
+            data.coreAsked = 0
+        })
+    }
+
+    fn StopShowing(self) void {
+        self.Viewer().Stop(self.SeenByViewer())
+        const mine = self.Clone()
+        expect(waitUntil(5000, fn() bool capture(mine) { !mine.Showing() }))
+    }
+
+    fn Show(self) void {
+        const mine = self.Clone()
+        fibers.Start(fn() void capture($mine) { discard mine.Viewer().ShowFrom(mine.SeenByViewer()) })
+        const other = self.Clone()
+        expect(waitUntil(5000, fn() bool capture(other) { other.Showing() }))
+    }
+}
+
+fn pairedDevice(id String, name String, incoming String) Device {
+    const d = NewDevice(id)
+    d.SetName(name)
+    d.SetRecord(NewDeviceRecord(id))
+    d.SetPairState(.Paired)
+    d.SetIncoming(cells.TextsOf([strings.Copy(incoming)]))
+    d
+}
+
+fn carry(target SintyScreen, side Device, p Packet) void {
+    const copy = PacketParse(p.Serialize()) else { return expect(false) }
+    const to = target.Clone()
+    const from = side.Clone()
+    fibers.Start(fn() void capture($to, $from, $copy) {
+        fibers.Yield()
+        to.Handle(from, copy)
+    })
+}
+
+fn fakeCoreXml() String {
+    "<node><interface name='dev.sinty.Core1'><method name='AdmitScreen'><arg type='s' name='id' direction='in'/><arg type='s' name='name' direction='in'/></method>" +
+        "<property name='ID' type='s' access='read'/><property name='Name' type='s' access='read'/><property name='PublicKey' type='s' access='read'/>" +
+        "<property name='Screens' type='a(ssb)' access='read'/></interface></node>"
+}
+
+/// The names hold an id and a name for each admitted screen.
+fn fakeCoreProperties(world scene) appcore.Variant {
+    const all = appcore.NewVariantDict(appcore.NoVariant())
+    all.InsertValue("ID", appcore.VariantString(testCoreId()))
+    all.InsertValue("Name", appcore.VariantString("Living Room"))
+    all.InsertValue("PublicKey", appcore.VariantString("S0VZ"))
+    const screens = appcore.NewVariantBuilder("a(ssb)")
+    for entry in world.Names().Items() {
+        const parts = cells.Split(entry, "\t", 0)
+        screens.AddValue(results([appcore.VariantString(parts.At(0)), appcore.VariantString(parts.At(1)), appcore.VariantBoolean(false)]))
+    }
+    all.InsertValue("Screens", screens.End())
+    all.End()
+}
+
+fn serveFakeCore(world scene, link appcore.BusLink) bool {
+    const mine = world.Clone()
+    const exported = link.Bus().Export("/dev/sinty/Core1", fakeCoreXml(), "dev.sinty.Core1", fn(call sinty.Invocation, parameters sinty.Variant) void capture($mine) {
+        const given = appcore.VariantFromSinty(parameters)
+        if call.Interface == "org.freedesktop.DBus.Properties" {
+            answerProperty(call, given, fakeCoreProperties(mine), fn(name String, value appcore.Variant) bool { false })
+            return
+        }
+        mine.Names().Add(given.GetChildValue(0).GetString() + "\t" + given.GetChildValue(1).GetString())
+        mine.cell.Edit(fn(&data sceneData) void { data.admitted += 1 })
+        call.ReturnEmpty()
+    }) else { return false }
+    holdExport($exported)
+    discard link.Bus().OwnName("dev.sinty.Core1")
+    waitUntil(5000, fn() bool capture(link) { HasOwner(link, "dev.sinty.Core1") })
+}
+
+fn makeScene() Result<scene, values.Fault> {
+    const link = testLink() else fault { return .Err(fault) }
+    const folder = testFolder("nearby-screen")
+    const log = values.JoinPath([strings.Copy(folder), "calls"])
+    const helper = values.JoinPath([strings.Copy(folder), "sinty-screen"])
+    const script = "#!/bin/sh\necho \"$*\" >> '" + log + "'\ncase \" $* \" in *' -id '*) echo " + screenId() + ";; *' -window '*) exec sleep 30;; esac\n"
+    const written = values.WriteFile(helper, values.OctetsOfText(script)) else fault { return .Err(fault) }
+    discard written
+    const allowed = streams.NewSubprocess(cells.TextsOf(["chmod", "755", strings.Copy(helper)]), 0) else fault { return .Err(fault) }
+    discard allowed.Wait(streams.NoCancellable())
+    discard platform.SetEnvironment("WAYLAND_DISPLAY", "wayland-test", true)
+    const world = scene {
+        cell = cells.NewCell(sceneData {
+            names = cells.Texts() admitted = 0 coreAsked = 0 viewerAsked = 0 answers = true holds = false held = NoNotificationAction()
+            failures = cells.Texts() core = NoSintyScreen() viewer = NoSintyScreen()
+            seenByCore = pairedDevice("1111", "Laptop", SintyScreenOffer()) seenByViewer = pairedDevice("2222", "Living Room", SintyScreenRequest()) log = log
+        })
+    }
+    if !serveFakeCore(world, link) { return .Err(values.NewFault("GLib.IOError.FAILED", "no core")) }
+    const forCore = world.Clone()
+    const coreAsk = world.Clone()
+    const core = NewSintyScreen(
+        NewScreenSend(fn(d Device, p Packet) void capture($forCore) { carry(forCore.Viewer(), forCore.SeenByViewer(), p) }),
+        NewScreenAsk(fn(summary String, body String, allow String, answer NotificationAction) void capture($coreAsk) {
+            const kept = answer.Clone()
+            const holds = cells.Change<sceneData, bool>(coreAsk.cell, fn(&data sceneData) bool capture(kept) {
+                data.coreAsked += 1
+                if data.holds { data.held = kept.Clone() }
+                data.holds
+            })
+            if holds { return }
+            answer.Call("accept" if cells.Read(coreAsk.cell, fn(data sceneData) bool { data.answers }) else "decline")
+        }),
+        NewScreenName(fn() String { "Living Room" }), NewScreenRoute(fn(d Device) InetAddress { AddressFromText("127.0.0.1") }),
+        link, "/nonexistent/sinty-screen", values.JoinPath([strings.Copy(folder), "core"]))
+    const forViewer = world.Clone()
+    const viewerAsk = world.Clone()
+    const viewer = NewSintyScreen(
+        NewScreenSend(fn(d Device, p Packet) void capture($forViewer) { carry(forViewer.Core(), forViewer.SeenByCore(), p) }),
+        NewScreenAsk(fn(summary String, body String, allow String, answer NotificationAction) void capture($viewerAsk) {
+            viewerAsk.cell.Edit(fn(&data sceneData) void { data.viewerAsked += 1 })
+            answer.Call("accept")
+        }),
+        NewScreenName(fn() String { "Laptop" }), NewScreenRoute(fn(d Device) InetAddress { AddressFromText("127.0.0.1") }),
+        appcore.NoBusLink(), helper, values.JoinPath([strings.Copy(folder), "viewer"]))
+    const wrong = world.Clone()
+    discard viewer.OnFailed(fn(d Device, message String) void capture($wrong) { wrong.Failures().Add(message) })
+    const wrong2 = world.Clone()
+    discard core.OnFailed(fn(d Device, message String) void capture($wrong2) { wrong2.Failures().Add(message) })
+    world.cell.Edit(fn(&data sceneData) void capture(core, viewer) {
+        data.core = core.Clone()
+        data.viewer = viewer.Clone()
+    })
+    const seen = core.Clone()
+    discard waitUntil(5000, fn() bool capture(seen) { seen.IsCore() })
+    .Ok(world)
+}
+
+fn screenRequest(token String) Packet {
+    const p = NewPacket(SintyScreenRequest(), jsondoc.NewObject())
+    discard p.SetString("screen-id", screenId())
+    discard p.SetString("screen-name", "Laptop")
+    discard p.SetString("token", token)
+    p
+}
+
+test "screens are shown only with consent" {
+    const world = makeScene() else { return expect(false) }
+    expect(world.Core().IsCore() && !world.Core().CanView())
+    expect(world.Viewer().CanView() && !world.Viewer().IsCore())
+    expect(world.Core().CanShowOn(world.SeenByCore()) && world.Viewer().CanShowFrom(world.SeenByViewer()))
+    expect(!world.Viewer().CanShowOn(world.SeenByViewer()))
+
+    world.ForgetCalls()
+    world.Show()
+    expect(world.CoreAsked() == 1 && world.Admitted() == 1)
+    expect(world.Names().At(0) == screenId() + "\tLaptop")
+    const log = world.Calls()
+    expect(strings.Contains(log, "-core-id " + testCoreId() + " -core-name Living Room -core-key S0VZ"))
+    expect(strings.Contains(log, "-window") && strings.Contains(log, "-core 127.0.0.1:7412"))
+    expect(strings.Contains(log, "-name Laptop") && strings.Contains(log, "-layout us"))
+    world.StopShowing()
+    world.Show()
+    expect(world.CoreAsked() == 1)
+    world.StopShowing()
+
+    world.StartOver()
+    expect(world.Core().Offer(world.SeenByCore()).IsOk())
+    const offered = world.Clone()
+    expect(waitUntil(5000, fn() bool capture(offered) { offered.Showing() }))
+    expect(world.ViewerAsked() == 1 && world.CoreAsked() == 0 && world.Admitted() == 1)
+    world.StopShowing()
+
+    world.StartOver()
+    world.ForgetCalls()
+    const granted = NewPacket(SintyScreenOffer(), jsondoc.NewObject())
+    discard granted.SetString("core-id", testCoreId())
+    discard granted.SetString("core-name", "Evil")
+    discard granted.SetString("core-key", "S0VZ")
+    discard granted.SetInt("port", 7412)
+    world.Viewer().Handle(world.SeenByViewer(), granted)
+    fibers.Sleep(300)
+    expect(!world.Showing() && world.Calls() == "")
+    world.cell.Edit(fn(&data sceneData) void { data.answers = false })
+    world.Core().Handle(world.SeenByCore(), screenRequest("guess"))
+    fibers.Sleep(300)
+    expect(world.CoreAsked() == 1 && world.Admitted() == 0)
+    world.cell.Edit(fn(&data sceneData) void { data.answers = true })
+
+    world.StartOver()
+    world.cell.Edit(fn(&data sceneData) void { data.holds = true })
+    const request = screenRequest("")
+    discard request.SetString("mode", SintyScreenModeInput())
+    world.Core().Handle(world.SeenByCore(), request)
+    world.Core().Handle(world.SeenByCore(), request)
+    fibers.Sleep(300)
+    expect(world.CoreAsked() == 1 && world.Admitted() == 0)
+    world.Held().Call("closed")
+    world.Core().Handle(world.SeenByCore(), request)
+    fibers.Sleep(300)
+    expect(world.CoreAsked() == 2)
+    world.Held().Call("accept")
+    world.Held().Call("closed")
+    const first = world.Clone()
+    expect(waitUntil(5000, fn() bool capture(first) { first.Admitted() == 1 }))
+    world.cell.Edit(fn(&data sceneData) void { data.holds = false })
+    world.Core().Handle(world.SeenByCore(), request)
+    const second = world.Clone()
+    expect(waitUntil(5000, fn() bool capture(second) { second.Admitted() == 2 }))
+    expect(world.CoreAsked() == 2)
+    expect(world.Failures().Size() == 0)
+}

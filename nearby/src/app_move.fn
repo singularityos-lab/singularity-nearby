@@ -1175,6 +1175,7 @@ struct movePayloadData {
 enum movePayloadSort {
     Plain
     TlsMovePayload(cells.Cell<tlsMovePayloadData>)
+    Given(cells.Cell<givenPayload>)
 }
 
 methods movePayloadSort {
@@ -1182,6 +1183,14 @@ methods movePayloadSort {
         match self {
             Plain: .Plain
             TlsMovePayload(held): .TlsMovePayload(held.Clone())
+            Given(held): .Given(held.Clone())
+        }
+    }
+
+    fn given(self) Option<cells.Cell<givenPayload>> {
+        match self {
+            Given(held): .Some(held.Clone())
+            _: .None
         }
     }
 
@@ -1214,12 +1223,14 @@ struct MovePayload implements cells.Handle<MovePayload> {
 
     fn Serve(self, d Device, p Packet, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Serve(d, p, data, cancellable)
-        panic("abstract")
+        const ways = self.sort.given() else { return .Err(noPayload()) }
+        cells.Read(ways, fn(held givenPayload) Result<bool, values.Fault> capture(d, p, data) { held.serve(d, p, data) })
     }
 
     fn Fetch(self, d Device, p Packet, limit i64, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Fetch(d, p, limit, cancellable)
-        panic("abstract")
+        const ways = self.sort.given() else { return .Err(noPayload()) }
+        cells.Read(ways, fn(held givenPayload) Result<values.Octets, values.Fault> capture(d, p) { held.fetch(d, p) })
     }
 
     fn AsTlsMovePayload(self) TlsMovePayload { self.sort.asTlsMovePayload(self) }
@@ -1234,4 +1245,19 @@ fn movePayloadFields() movePayloadData {
     movePayloadData {
         made = true
     }
+}
+
+/// The two ways of a payload that does not travel over the network of the devices.
+struct givenPayload {
+    serve fn(Device, Packet, values.Octets) Result<bool, values.Fault>
+    fetch fn(Device, Packet) Result<values.Octets, values.Fault>
+}
+
+fn noPayload() values.Fault { values.NewFault("GLib.IOError.NOT_FOUND", "no payload") }
+
+/// Makes a payload carried by two functions.
+fn NewGivenPayload(
+    $serve fn(Device, Packet, values.Octets) Result<bool, values.Fault>, $fetch fn(Device, Packet) Result<values.Octets, values.Fault>
+) MovePayload {
+    MovePayload { cell = cells.NewCell(movePayloadFields()) sort = .Given(cells.NewCell(givenPayload { serve = serve fetch = fetch })) }
 }

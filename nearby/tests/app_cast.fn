@@ -1,0 +1,276 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+fn castApp() String { "dev.sinty.CastTest" }
+
+fn serveKey() String { "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" }
+
+fn showKey() String { "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=" }
+
+fn offerBody() String { "{\"port\":4242,\"key\":\"" + serveKey() + "\",\"width\":320,\"height\":200,\"title\":\"Cast Test\"}" }
+
+struct castSideData {
+    config UserConfig
+    cast AppCast
+    deaf bool
+    peers cells.Map<String, Device>
+    received cells.List<Packet>
+}
+
+/// A device of the tests that shows apps.
+struct castSide implements cells.Handle<castSide> {
+    cell cells.Cell<castSideData>
+
+    fn Clone(self) castSide { castSide { cell = self.cell.Clone() } }
+
+    fn Same(self, other castSide) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data castSideData) UserConfig { data.config.Clone() }) }
+
+    fn Cast(self) AppCast { cells.Read(self.cell, fn(data castSideData) AppCast { data.cast.Clone() }) }
+
+    fn Deaf(self) bool { cells.Read(self.cell, fn(data castSideData) bool { data.deaf }) }
+
+    fn SetDeaf(self, on bool) void { self.cell.Edit(fn(&data castSideData) void capture(on) { data.deaf = on }) }
+
+    fn Peers(self) cells.Map<String, Device> { cells.Read(self.cell, fn(data castSideData) cells.Map<String, Device> { data.peers.Clone() }) }
+
+    fn Received(self) cells.List<Packet> { cells.Read(self.cell, fn(data castSideData) cells.List<Packet> { data.received.Clone() }) }
+
+    fn Seen(self, other castSide) Device { self.Peers().At(other.Config().DeviceId()) }
+
+    /// Returns the last answer it received.
+    fn LastResult(self) Packet {
+        var found = NoPacket()
+        for p in self.Received().Items() {
+            if p.PacketType() == AppCastResult() { found = p.Clone() }
+        }
+        found
+    }
+}
+
+struct castWorld {
+    folder String
+    sides cells.Map<String, castSide>
+
+    fn Clone(self) castWorld { castWorld { folder = strings.Copy(self.folder) sides = self.sides.Clone() } }
+
+    fn File(self, name String) String { values.JoinPath([strings.Copy(self.folder), strings.Copy(name)]) }
+
+    fn Text(self, name String) String {
+        const data = values.ReadFile(self.File(name)) else { return "" }
+        data.Text()
+    }
+
+    fn Lines(self, name String) i32 {
+        const text = cells.Strip(self.Text(name))
+        if text == "" { 0 } else { cells.Split(text, "\n", 0).Size() }
+    }
+
+    fn Serving(self) bool {
+        const pid = numeric.ParseInt(cells.Strip(self.Text("serve.pid")))
+        if pid <= 0 { return false }
+        const state = values.ReadFile("/proc/" + format.I32(pid) + "/stat") else { return false }
+        !strings.Contains(state.Text(), ") Z ")
+    }
+
+    fn Deliver(self, from castSide, target Device, p Packet) void {
+        const to = self.sides.At(target.IdValue())
+        const seen = to.Peers().Get(from.Config().DeviceId()) else { return }
+        if to.Deaf() { return }
+        const copy = PacketParse(p.Serialize()) else { return expect(false) }
+        fibers.Start(fn() void capture($to, $seen, $copy) {
+            fibers.Yield()
+            to.Received().Add(copy)
+            to.Cast().Handle(seen, copy)
+        })
+    }
+
+    fn Make(self, name String, binary String) castSide {
+        const config = NewUserConfig(values.JoinPath([strings.Copy(self.folder), strings.Copy(name), "nearby"]))
+        expect(config.Load().IsOk())
+        const side = castSide { cell = cells.NewCell(castSideData {
+            config = config.Clone() cast = NoAppCast() deaf = false
+            peers = cells.TextMap<Device>(fn(value Device) Device { value.Clone() }) received = cells.Handles<Packet>()
+        }) }
+        const world = self.Clone()
+        const from = side.Clone()
+        const cast = NewAppCast(NewMoveSend(fn(d Device, p Packet) void capture($world, $from) { world.Deliver(from, d, p) }),
+            NewCastAddress(fn(d Device) InetAddress { AddressFromText("127.0.0.1") }), config, binary)
+        side.cell.Edit(fn(&data castSideData) void capture(cast) { data.cast = cast.Clone() })
+        self.sides.Set(config.DeviceId(), side.Clone())
+        side
+    }
+}
+
+fn see(a castSide, b castSide, paired bool) void {
+    const d = NewDevice(b.Config().DeviceId())
+    d.SetName(b.Config().DeviceName())
+    d.SetRecord(NewDeviceRecord(b.Config().DeviceId()))
+    d.Record().SetCertificate(b.Config().CertificatePem())
+    d.SetPairState(if paired { PairState.Paired } else { PairState.None })
+    d.SetIncoming(cells.TextsOf([AppCastOffer(), AppCastResult()]))
+    a.Peers().Set(b.Config().DeviceId(), d)
+}
+
+/// Starts showing an app; the text becomes "done" or what went wrong.
+fn startCast(from castSide, to castSide, transfer String) values.Var<String> {
+    const outcome = values.NewTextVar("")
+    const told = outcome.Clone()
+    const side = from.Clone()
+    const target = from.Seen(to)
+    const id = strings.Copy(transfer)
+    fibers.Start(fn() void capture($told, $side, $target, $id) {
+        match side.Cast().Cast(target, id, castApp(), 0, "Cast Test") {
+            Ok(done): {
+                discard done
+                told.Set("done")
+            }
+            Err(e): { told.Set("failed: " + e.Message) }
+        }
+    })
+    outcome
+}
+
+fn runCast(from castSide, to castSide) String {
+    const outcome = startCast(from, to, values.NewUuid())
+    discard waitUntil(20000, fn() bool capture(outcome) { outcome.Get() != "" })
+    outcome.Get()
+}
+
+fn sealedOffer(from castSide, to castSide, transfer String, contextApp String, stamp i64, body String) Packet {
+    const context = AppCastContext(AppCastOffer(), from.Config().DeviceId(), to.Config().DeviceId(), transfer, contextApp)
+    const p = NewPacket(AppCastOffer(), jsondoc.NewObject())
+    const sealed = EnvelopeSeal(from.Config().PrivateKeyPem(), to.Config().CertificatePem(), context, stamp, values.OctetsOfText(body)) else { return p }
+    discard p.SetString("transfer", transfer)
+    discard p.SetString("app", castApp())
+    discard p.SetString("sealed", values.EncodeBase64(sealed))
+    p
+}
+
+/// Tells whether the studio says no to an offer and shows nothing.
+fn refusedQuietly(world castWorld, studio castSide, from castSide, offer Packet) bool {
+    const shows = world.Lines("show.args")
+    from.Received().Clear()
+    studio.Cast().Handle(studio.Seen(from), offer)
+    discard waitUntil(5000, fn() bool capture(from) { !from.LastResult().IsNull() })
+    fibers.Sleep(200)
+    const answer = from.LastResult()
+    !answer.IsNull() && !answer.GetBool("ok", true) && world.Lines("show.args") == shows
+}
+
+fn helperScript(folder String) String {
+    "#!/bin/sh\nD=" + folder + "\ncase \"$1\" in\n-cast-serve)\n  echo $$ > $D/serve.pid\n  echo '{\"event\":\"ready\",\"port\":4242,\"key\":\"" + serveKey() +
+        "\",\"width\":320,\"height\":200}'\n  while read line; do\n    echo \"$line\" >> $D/serve.stdin\n    case \"$line\" in *trust*) echo '{\"event\":\"showing\"}';; esac\n  done\n  ;;\n" +
+        "-cast-show)\n  echo \"$@\" >> $D/show.args\n  if [ -e $D/fail ]; then echo '{\"event\":\"ended\",\"error\":\"no window here\"}'; exit 1; fi\n  echo '{\"event\":\"identity\",\"key\":\"" +
+        showKey() + "\"}'\n  exec sleep 120\n  ;;\nesac\n"
+}
+
+test "an app is shown only by the paired device it was sealed for" {
+    discard platform.SetEnvironment("WAYLAND_DISPLAY", "cast-test", true)
+    const world = castWorld { folder = testFolder("nearby-cast") sides = cells.TextMap<castSide>(fn(value castSide) castSide { value.Clone() }) }
+    const binary = world.File("sinty-screen")
+    expect(values.WriteFile(binary, values.OctetsOfText(helperScript(world.folder))).IsOk())
+    const allowed = streams.NewSubprocess(cells.TextsOf(["chmod", "755", strings.Copy(binary)]), 0) else { return expect(false) }
+    discard allowed.Wait(streams.NoCancellable())
+    const laptop = world.Make("laptop", binary)
+    const studio = world.Make("studio", binary)
+    const stranger = world.Make("stranger", binary)
+    see(laptop, studio, true)
+    see(studio, laptop, true)
+    see(stranger, studio, true)
+    see(studio, stranger, false)
+    see(laptop, stranger, true)
+    expect(laptop.Cast().CanCastTo(laptop.Seen(studio)))
+    expect(!studio.Cast().CanCastTo(studio.Seen(stranger)))
+
+    expect(runCast(laptop, studio) == "done")
+    const show = world.Text("show.args")
+    expect(strings.Contains(show, "-cast-key " + serveKey()) && strings.Contains(show, "-core 127.0.0.1:4242"))
+    expect(strings.Contains(show, "-window-size 320x200") && strings.Contains(show, "-app " + castApp()))
+    expect(strings.Contains(world.Text("serve.stdin"), showKey()))
+
+    var offer = NoPacket()
+    for p in studio.Received().Items() {
+        if p.PacketType() == AppCastOffer() { offer = p.Clone() }
+    }
+    const answer = laptop.LastResult()
+    expect(!answer.IsNull() && answer.GetBool("ok", false) && !cells.IsText(answer.GetString("sealed", .Some("")), ""))
+    studio.Received().Clear()
+    const reflected = NewPacket(AppCastOffer(), jsondoc.NewObject())
+    discard reflected.SetString("transfer", cells.OrEmpty(answer.GetString("transfer", .Some(""))))
+    discard reflected.SetString("app", castApp())
+    discard reflected.SetString("sealed", cells.OrEmpty(answer.GetString("sealed", .Some(""))))
+    laptop.Cast().Handle(laptop.Seen(studio), reflected)
+    expect(waitUntil(5000, fn() bool capture(studio) { !studio.LastResult().IsNull() }))
+    expect(!studio.LastResult().GetBool("ok", true))
+    expect(strings.Contains(cells.OrEmpty(studio.LastResult().GetString("message", .Some(""))), "signed"))
+    expect(!offer.IsNull() && !strings.Contains(offer.Serialize(), serveKey()))
+    expect(refusedQuietly(world, studio, laptop, offer))
+
+    const now = values.RealMicros() / 1000000
+    expect(refusedQuietly(world, studio, laptop, sealedOffer(laptop, studio, values.NewUuid(), castApp(), now - AppCastFreshness() - 60, offerBody())))
+    expect(refusedQuietly(world, studio, laptop, sealedOffer(laptop, studio, values.NewUuid(), "dev.sinty.Other", now, offerBody())))
+    expect(refusedQuietly(world, studio, laptop, sealedOffer(laptop, studio, values.NewUuid(), castApp(), now, "{\"port\":4242,\"key\":\"AQEB\",\"width\":320,\"height\":200}")))
+    const tampered = sealedOffer(laptop, studio, values.NewUuid(), castApp(), now, offerBody())
+    const blob = cells.OrEmpty(tampered.GetString("sealed", .Some("")))
+    const at = cells.Length(blob) / 2
+    const other = if cells.Substring(blob, at, 1) == "A" { "B" } else { "A" }
+    discard tampered.SetString("sealed", cells.Substring(blob, 0, at) + other + cells.Substring(blob, at + 1, -1))
+    expect(refusedQuietly(world, studio, laptop, tampered))
+    expect(refusedQuietly(world, studio, laptop, sealedOffer(stranger, studio, values.NewUuid(), castApp(), now, offerBody())))
+
+    const shows = world.Lines("show.args")
+    stranger.Received().Clear()
+    const lost = startCast(stranger, studio, values.NewUuid())
+    fibers.Sleep(1000)
+    expect(world.Lines("show.args") == shows && stranger.LastResult().IsNull())
+    stranger.Cast().Forget(stranger.Seen(studio))
+    expect(waitUntil(5000, fn() bool capture(lost) { lost.Get() != "" }))
+    expect(strings.StartsWith(lost.Get(), "failed") && !world.Serving())
+
+    studio.SetDeaf(true)
+    const waiting = values.NewUuid()
+    const held = startCast(laptop, studio, waiting)
+    fibers.Sleep(500)
+    const forged = NewPacket(AppCastResult(), jsondoc.NewObject())
+    discard forged.SetString("transfer", waiting)
+    discard forged.SetBool("ok", false)
+    discard forged.SetString("message", "forged")
+    laptop.Cast().Handle(laptop.Seen(stranger), forged)
+    fibers.Sleep(300)
+    expect(held.Get() == "")
+    const context = AppCastContext(AppCastResult(), studio.Config().DeviceId(), laptop.Config().DeviceId(), waiting, castApp())
+    const stale = EnvelopeSeal(studio.Config().PrivateKeyPem(), laptop.Config().CertificatePem(), context, now - AppCastFreshness() - 60,
+        values.OctetsOfText("{\"key\":\"" + showKey() + "\"}")) else { return expect(false) }
+    const before = world.Lines("serve.stdin")
+    const late = NewPacket(AppCastResult(), jsondoc.NewObject())
+    discard late.SetString("transfer", waiting)
+    discard late.SetBool("ok", true)
+    discard late.SetString("sealed", values.EncodeBase64(stale))
+    laptop.Cast().Handle(laptop.Seen(studio), late)
+    expect(waitUntil(5000, fn() bool capture(held) { held.Get() != "" }))
+    fibers.Sleep(300)
+    expect(strings.StartsWith(held.Get(), "failed") && world.Lines("serve.stdin") == before && !world.Serving())
+    studio.SetDeaf(false)
+
+    expect(values.WriteFile(world.File("fail"), values.NewOctets(0)).IsOk())
+    expect(strings.StartsWith(runCast(laptop, studio), "failed"))
+    fibers.Sleep(300)
+    expect(!world.Serving())
+    laptop.Cast().StopAll()
+    studio.Cast().StopAll()
+}

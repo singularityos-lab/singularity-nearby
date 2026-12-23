@@ -1,0 +1,389 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn moveApp() String { "dev.sinty.MoveTest" }
+
+struct moveSideData {
+    config UserConfig
+    home String
+    link appcore.BusLink
+    appLink appcore.BusLink
+    other appcore.BusLink
+    move AppMove
+    state appcore.Variant
+    restored appcore.Variant
+    restores i32
+    releases i32
+    differences cells.List<String>
+    tamper bool
+    peers cells.Map<String, Device>
+    stash cells.Map<String, values.Octets>
+}
+
+/// A device of the tests with a bus, a home and an app of its own.
+struct moveSide implements cells.Handle<moveSide> {
+    cell cells.Cell<moveSideData>
+
+    fn Clone(self) moveSide { moveSide { cell = self.cell.Clone() } }
+
+    fn Same(self, other moveSide) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data moveSideData) UserConfig { data.config.Clone() }) }
+
+    fn Key(self) String { self.Config().DeviceId() }
+
+    fn Home(self) String { cells.Read(self.cell, fn(data moveSideData) String { strings.Copy(data.home) }) }
+
+    fn Move(self) AppMove { cells.Read(self.cell, fn(data moveSideData) AppMove { data.move.Clone() }) }
+
+    fn State(self) appcore.Variant { cells.Read(self.cell, fn(data moveSideData) appcore.Variant { data.state.Clone() }) }
+
+    fn Restored(self) appcore.Variant { cells.Read(self.cell, fn(data moveSideData) appcore.Variant { data.restored.Clone() }) }
+
+    fn Restores(self) i32 { cells.Read(self.cell, fn(data moveSideData) i32 { data.restores }) }
+
+    fn Releases(self) i32 { cells.Read(self.cell, fn(data moveSideData) i32 { data.releases }) }
+
+    fn Differences(self) cells.List<String> { cells.Read(self.cell, fn(data moveSideData) cells.List<String> { data.differences.Clone() }) }
+
+    fn Tampers(self) bool { cells.Read(self.cell, fn(data moveSideData) bool { data.tamper }) }
+
+    fn Peers(self) cells.Map<String, Device> { cells.Read(self.cell, fn(data moveSideData) cells.Map<String, Device> { data.peers.Clone() }) }
+
+    fn Stash(self) cells.Map<String, values.Octets> { cells.Read(self.cell, fn(data moveSideData) cells.Map<String, values.Octets> { data.stash.Clone() }) }
+
+    fn Seen(self, other moveSide) Device { self.Peers().At(other.Key()) }
+
+    fn Document(self, name String) String { values.JoinPath([self.Home(), "Documents", strings.Copy(name)]) }
+}
+
+fn textOfFile(path String) String {
+    const data = values.ReadFile(path) else { return "<missing>" }
+    data.Text()
+}
+
+fn putFile(path String, text String) void {
+    discard values.MakeDirectories(values.DirectoryName(path))
+    expect(values.WriteFile(path, values.OctetsOfText(text)).IsOk())
+}
+
+fn migrationXml() String {
+    "<node><interface name='dev.sinty.Migration1'><method name='Capture'><arg type='v' name='result' direction='out'/></method>" +
+        "<method name='Restore'><arg type='v' name='incoming' direction='in'/><arg type='as' name='result' direction='out'/></method>" +
+        "<method name='Release'></method><property name='Available' type='b' access='read'/></interface></node>"
+}
+
+fn stateOf(text String, files cells.List<String>) appcore.Variant {
+    const props = appcore.NewVariantBuilder("a{sv}")
+    props.AddEntry(appcore.VariantString("text"), appcore.VariantVariant(appcore.VariantString(text)))
+    const widgets = appcore.NewVariantBuilder("a{sa{sv}}")
+    widgets.AddEntry(appcore.VariantString("/"), props.End())
+    const windows = appcore.NewVariantBuilder("a(svvi)")
+    windows.AddValue(results([
+        appcore.VariantString("editor"), appcore.VariantVariant(appcore.VariantString("~/Documents/plan.txt")),
+        appcore.VariantVariant(widgets.End()), appcore.VariantInt32(-1)
+    ]))
+    results([appcore.VariantUint32(1), appcore.VariantString(moveApp()), appcore.VariantVariant(appcore.VariantString("model")), appcore.VariantStrv(files), windows.End()])
+}
+
+fn answerMigration(side moveSide, call sinty.Invocation, given appcore.Variant) void {
+    if call.Method == "Capture" {
+        call.Return(appcore.SintyVariant(results([appcore.VariantVariant(side.State())])))
+        return
+    }
+    if call.Method == "Restore" {
+        const incoming = given.GetChildValue(0).GetVariant()
+        side.cell.Edit(fn(&data moveSideData) void capture(incoming) {
+            data.restores += 1
+            data.restored = incoming.Clone()
+        })
+        call.Return(appcore.SintyVariant(results([appcore.VariantStrv(side.Differences())])))
+        return
+    }
+    side.cell.Edit(fn(&data moveSideData) void { data.releases += 1 })
+    call.ReturnEmpty()
+}
+
+struct moveWorld {
+    folder String
+    sides cells.Map<String, moveSide>
+
+    fn Clone(self) moveWorld { moveWorld { folder = strings.Copy(self.folder) sides = self.sides.Clone() } }
+
+    fn Deliver(self, from moveSide, target Device, p Packet) void {
+        const to = self.sides.At(target.IdValue())
+        const seen = to.Peers().Get(from.Key()) else { return }
+        const copy = PacketParse(p.Serialize()) else { return expect(false) }
+        copy.SetPayloadSize(p.PayloadSize())
+        copy.SetPayloadPort(p.PayloadPort())
+        fibers.Start(fn() void capture($to, $seen, $copy) {
+            fibers.Yield()
+            to.Move().Handle(seen, copy)
+        })
+    }
+
+    fn Reset(self) void {
+        for side in self.sides.Values().Items() {
+            side.cell.Edit(fn(&data moveSideData) void {
+                data.restored = appcore.NoVariant()
+                data.restores = 0
+                data.releases = 0
+                data.differences = cells.Texts()
+                data.tamper = false
+            })
+        }
+    }
+
+    fn Payload(self, from moveSide) MovePayload {
+        const world = self.Clone()
+        const side = from.Clone()
+        const world2 = self.Clone()
+        NewGivenPayload(
+            fn(d Device, p Packet, data values.Octets) Result<bool, values.Fault> capture($world, $side) {
+                p.SetPayloadPort(1)
+                side.Stash().Set(cells.OrEmpty(p.GetString("transfer", .Some(""))), data.Clone())
+                world.Deliver(side, d, p)
+                .Ok(true)
+            },
+            fn(d Device, p Packet) Result<values.Octets, values.Fault> capture($world2) {
+                const source = world2.sides.At(d.IdValue())
+                const data = source.Stash().Get(cells.OrEmpty(p.GetString("transfer", .Some("")))) else { return .Err(noPayload()) }
+                if !source.Tampers() { return .Ok(data) }
+                const copy = data.Slice(0, data.Size())
+                const middle = copy.Size() / 2
+                copy.Set(middle, copy.At(middle) ^ 64)
+                .Ok(copy)
+            })
+    }
+
+    /// Makes a device; its app may be behind the name for moves while another program holds its id.
+    fn Make(self, name String, text String, files cells.List<String>, sharedName bool) Result<moveSide, values.Fault> {
+        const folder = values.JoinPath([strings.Copy(self.folder), strings.Copy(name)])
+        const home = values.JoinPath([strings.Copy(folder), "home"])
+        discard values.MakeDirectories(values.JoinPath([strings.Copy(home), "Documents"]))
+        const config = NewUserConfig(values.JoinPath([strings.Copy(folder), "nearby"]))
+        const loaded = config.Load() else fault { return .Err(fault) }
+        discard loaded
+        const launcher = streams.NewSubprocessLauncher(streams.StdoutPipe())
+        launcher.SetDeathSignal(15)
+        const daemon = launcher.Spawnv(cells.TextsOf(["dbus-daemon", "--session", "--nofork", "--print-address"])) else fault { return .Err(fault) }
+        const line = daemon.StdoutPipe().ReadLine(streams.NoCancellable()) else fault { return .Err(fault) }
+        const link = linkAt(cells.OrEmpty(line)) else fault { return .Err(fault) }
+        const appLink = linkAt(cells.OrEmpty(line)) else fault { return .Err(fault) }
+        const other = linkAt(cells.OrEmpty(line)) else fault { return .Err(fault) }
+        const side = moveSide { cell = cells.NewCell(moveSideData {
+            config = config.Clone() home = strings.Copy(home) link = link.Clone() appLink = appLink.Clone() other = other.Clone() move = NoAppMove()
+            state = stateOf(text, files) restored = appcore.NoVariant() restores = 0 releases = 0 differences = cells.Texts() tamper = false
+            peers = cells.TextMap<Device>(fn(value Device) Device { value.Clone() })
+            stash = cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        }) }
+        const mine = side.Clone()
+        const exported = appLink.Bus().Export(AppMoveObjectPath(moveApp()), migrationXml(), AppMoveInterface(), fn(call sinty.Invocation, parameters sinty.Variant) void capture($mine) {
+            const given = appcore.VariantFromSinty(parameters)
+            if call.Interface == "org.freedesktop.DBus.Properties" {
+                const all = appcore.NewVariantDict(appcore.NoVariant())
+                all.InsertValue("Available", appcore.VariantBoolean(true))
+                answerProperty(call, given, all.End(), fn(name String, value appcore.Variant) bool { false })
+                return
+            }
+            answerMigration(mine, call, given)
+        }) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem)) }
+        holdExport($exported)
+        if sharedName { discard other.Bus().OwnName(moveApp()) }
+        const taken = if sharedName { AppMoveAlias(moveApp()) } else { moveApp() }
+        discard appLink.Bus().OwnName(taken)
+        expect(waitUntil(5000, fn() bool capture(link, taken) { HasOwner(link, taken) }))
+        const world = self.Clone()
+        const from = side.Clone()
+        const move = NewAppMove(NewMoveSend(fn(d Device, p Packet) void capture($world, $from) { world.Deliver(from, d, p) }),
+            NewMoveRoute(fn(d Device) bool { true }), self.Payload(side), link, config, home)
+        side.cell.Edit(fn(&data moveSideData) void capture(move) { data.move = move.Clone() })
+        self.sides.Set(config.DeviceId(), side.Clone())
+        .Ok(side)
+    }
+}
+
+fn linkAt(address String) Result<appcore.BusLink, values.Fault> {
+    const bus = sinty.BusAt(address) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem)) }
+    .Ok(appcore.BusLinkOf(bus))
+}
+
+fn meet(a moveSide, b moveSide, paired bool) void {
+    const d = NewDevice(b.Key())
+    d.SetName(b.Config().DeviceName())
+    d.SetRecord(NewDeviceRecord(b.Key()))
+    d.Record().SetCertificate(b.Config().CertificatePem())
+    d.SetPairState(if paired { PairState.Paired } else { PairState.None })
+    d.SetIncoming(cells.TextsOf([AppMoveOffer(), AppMoveResult()]))
+    a.Peers().Set(b.Key(), d)
+}
+
+/// Moves the app and says what went wrong, or nothing.
+fn runMove(from moveSide, to moveSide) String {
+    const outcome = values.NewTextVar("")
+    const told = outcome.Clone()
+    const side = from.Clone()
+    const target = from.Seen(to)
+    fibers.Start(fn() void capture($told, $side, $target) {
+        match side.Move().Move(target, values.NewUuid(), moveApp()) {
+            Ok(done): {
+                discard done
+                told.Set("done")
+            }
+            Err(e): { told.Set("failed: " + e.Message) }
+        }
+    })
+    discard waitUntil(20000, fn() bool capture(outcome) { outcome.Get() != "" })
+    if outcome.Get() == "done" { "" } else { "failed" + outcome.Get() }
+}
+
+fn offerRaw(from moveSide, to moveSide, transfer String, sealed values.Octets) void {
+    const over = values.NewFlagVar(false)
+    const told = over.Clone()
+    const side = from.Clone()
+    const target = from.Seen(to)
+    const id = strings.Copy(transfer)
+    const data = sealed.Clone()
+    fibers.Start(fn() void capture($told, $side, $target, $id, $data) {
+        discard side.Move().Offer(target, id, moveApp(), data)
+        told.Set(true)
+    })
+    discard waitUntil(10000, fn() bool capture(over) { over.Get() })
+}
+
+fn sealBundle(from moveSide, to moveSide, transfer String, stamp i64, files appcore.Variant) values.Octets {
+    const bundle = results([appcore.VariantUint32(AppMoveVersion()), appcore.VariantString(moveApp()), appcore.VariantVariant(from.State()), files])
+    const context = AppMoveContext(from.Key(), to.Key(), transfer, moveApp())
+    const plain = values.OctetsOfBytes(appcore.SintyVariant(bundle).DataAsBytes())
+    const sealed = EnvelopeSeal(from.Config().PrivateKeyPem(), to.Config().CertificatePem(), context, stamp, plain) else { return values.NewOctets(0) }
+    sealed
+}
+
+fn fileEntry(portable String, digest values.Octets, content String) appcore.Variant {
+    const list = appcore.NewVariantBuilder("a(sayay)")
+    list.AddValue(results([appcore.VariantString(portable), AppMoveBytesVariant(digest), AppMoveBytesVariant(values.OctetsOfText(content))]))
+    list.End()
+}
+
+fn oneFile(portable String, content String) appcore.Variant { fileEntry(portable, AppMoveDigest(values.OctetsOfText(content)), content) }
+
+fn planFiles() appcore.Variant { oneFile("~/Documents/plan.txt", "x") }
+
+fn keptCopy(side moveSide) bool {
+    const names = values.ListDirectory(values.JoinPath([side.Home(), "Documents"])) else { return false }
+    for name in names.Items() {
+        if strings.StartsWith(name, "plan (kept before") && textOfFile(side.Document(name)) == "older plan on the studio\n" { return true }
+    }
+    false
+}
+
+test "documents of an app stay in the home folder" {
+    expect(cells.IsText(AppMoveHomeRelative("~/Documents/plan.txt"), "Documents/plan.txt"))
+    for path in cells.TextsOf(["~/Documents/../../etc/passwd", "~/../x", "~/./x", "~//x", "~/", "~", "/etc/passwd", "Documents/x", "~user/x", "~/a/..", ""]).Items() {
+        expect(AppMoveHomeRelative(path).IsNone())
+    }
+}
+
+test "an app moves only between paired devices and as it was" {
+    discard platform.SetEnvironment("GSETTINGS_BACKEND", "memory", true)
+    const world = moveWorld { folder = testFolder("nearby-move") sides = cells.TextMap<moveSide>(fn(value moveSide) moveSide { value.Clone() }) }
+    putFile(values.JoinPath([strings.Copy(world.folder), "share", "applications", moveApp() + ".desktop"]), "[Desktop Entry]\nType=Application\nName=Move Test\nExec=true\n")
+    discard platform.SetEnvironment("XDG_DATA_DIRS", values.JoinPath([strings.Copy(world.folder), "share"]), true)
+    const laptop = world.Make("laptop", "Top secret plan, unsaved line", cells.TextsOf(["~/Documents/plan.txt"]), false) else { return expect(false) }
+    const studio = world.Make("studio", "", cells.Texts(), false) else { return expect(false) }
+    const stranger = world.Make("stranger", "", cells.Texts(), false) else { return expect(false) }
+    meet(laptop, studio, true)
+    meet(studio, laptop, true)
+    meet(stranger, studio, true)
+    meet(studio, stranger, false)
+    putFile(laptop.Document("plan.txt"), "saved plan on the laptop\n")
+    putFile(studio.Document("plan.txt"), "older plan on the studio\n")
+    const now = values.RealMicros() / 1000000
+
+    world.Reset()
+    studio.Differences().Add("/editor: missing")
+    expect(runMove(laptop, studio) != "" && laptop.Releases() == 0)
+    expect(textOfFile(studio.Document("plan.txt")) == "older plan on the studio\n" && !keptCopy(studio))
+
+    world.Reset()
+    expect(runMove(laptop, studio) == "")
+    expect(!studio.Restored().IsNull() && studio.Restored().Print(true) == laptop.State().Print(true))
+    expect(laptop.Releases() == 1 && textOfFile(studio.Document("plan.txt")) == "saved plan on the laptop\n" && keptCopy(studio))
+
+    world.Reset()
+    laptop.cell.Edit(fn(&data moveSideData) void { data.tamper = true })
+    expect(runMove(laptop, studio) != "" && studio.Restores() == 0 && laptop.Releases() == 0)
+
+    world.Reset()
+    const twice = sealBundle(laptop, studio, "replay-transfer-0001", now, planFiles())
+    offerRaw(laptop, studio, "replay-transfer-0001", twice)
+    expect(studio.Restores() == 1)
+    offerRaw(laptop, studio, "replay-transfer-0001", twice)
+    expect(studio.Restores() == 1)
+
+    world.Reset()
+    offerRaw(laptop, studio, "stale-transfer-00001", sealBundle(laptop, studio, "stale-transfer-00001", now - AppMoveFreshness() - 60, planFiles()))
+    expect(studio.Restores() == 0)
+
+    const outside = values.JoinPath([strings.Copy(world.folder), "studio", "escaped.txt"])
+    offerRaw(laptop, studio, "escape-transfer-0001", sealBundle(laptop, studio, "escape-transfer-0001", now, oneFile("~/Documents/../../escaped.txt", "owned")))
+    expect(studio.Restores() == 0 && !values.FileExists(outside))
+    offerRaw(laptop, studio, "absolute-transfer-01", sealBundle(laptop, studio, "absolute-transfer-01", now, oneFile(outside, "owned")))
+    expect(studio.Restores() == 0 && !values.FileExists(outside))
+    const linked = streams.NewSubprocess(cells.TextsOf(["ln", "-s", values.JoinPath([strings.Copy(world.folder), "studio"]), values.JoinPath([studio.Home(), "Link"])]), 0) else { return expect(false) }
+    discard linked.Wait(streams.NoCancellable())
+    offerRaw(laptop, studio, "symlink-transfer-001", sealBundle(laptop, studio, "symlink-transfer-001", now, oneFile("~/Link/escaped.txt", "owned")))
+    expect(studio.Restores() == 0 && !values.FileExists(outside))
+    const forged = fileEntry("~/Documents/forged.txt", AppMoveDigest(values.OctetsOfText("real")), "fake")
+    offerRaw(laptop, studio, "digest-transfer-0001", sealBundle(laptop, studio, "digest-transfer-0001", now, forged))
+    expect(studio.Restores() == 0 && !values.FileExists(studio.Document("forged.txt")))
+
+    world.Reset()
+    const state = laptop.State()
+    stranger.cell.Edit(fn(&data moveSideData) void capture(state) { data.state = state.Clone() })
+    putFile(stranger.Document("plan.txt"), "stranger\n")
+    discard runMove(stranger, studio)
+    expect(studio.Restores() == 0 && stranger.Releases() == 0)
+
+    world.Reset()
+    meet(studio, stranger, true)
+    offerRaw(stranger, studio, "relayed-transfer-001", sealBundle(laptop, studio, "relayed-transfer-001", now, planFiles()))
+    expect(studio.Restores() == 0)
+    offerRaw(laptop, studio, "redirect-transfer-01", sealBundle(laptop, stranger, "redirect-transfer-01", now, planFiles()))
+    expect(studio.Restores() == 0)
+
+    world.Reset()
+    meet(laptop, stranger, true)
+    studio.Differences().Add("/editor: missing")
+    const victim = laptop.Clone()
+    const liar = stranger.Clone()
+    const forger = laptop.Move().OnProgress(fn(tid String, done i64, total i64) void capture($victim, $liar) {
+        const p = NewPacket(AppMoveResult(), jsondoc.NewObject())
+        discard p.SetString("transfer", tid)
+        discard p.SetBool("ok", true)
+        victim.Move().Handle(victim.Seen(liar), p)
+    })
+    expect(runMove(laptop, studio) != "" && laptop.Releases() == 0)
+    laptop.Move().DisconnectHandler(forger)
+
+    const phone = world.Make("phone", "Note typed on the phone", cells.Texts(), true) else { return expect(false) }
+    const tablet = world.Make("tablet", "", cells.Texts(), true) else { return expect(false) }
+    meet(phone, tablet, true)
+    meet(tablet, phone, true)
+    world.Reset()
+    expect(runMove(phone, tablet) == "")
+    expect(!tablet.Restored().IsNull() && tablet.Restored().Print(true) == phone.State().Print(true) && phone.Releases() == 1)
+}
