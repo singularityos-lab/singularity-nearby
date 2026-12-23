@@ -1,0 +1,487 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct progressFuncData {
+    run fn(i64, i64) void
+}
+
+struct ProgressFunc implements cells.Handle<ProgressFunc> {
+    cell cells.Cell<progressFuncData>
+
+    fn Clone(self) ProgressFunc { ProgressFunc { cell = self.cell.Clone() } }
+
+    fn Same(self, other ProgressFunc) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, done i64, total i64) void { self.cell.With(fn(data progressFuncData) void capture(done, total) { runProgressFunc(data.run, done, total) }) }
+}
+
+fn NoProgressFunc() ProgressFunc { ProgressFunc { cell = cells.NullCell<progressFuncData>() } }
+
+fn NewProgressFunc($run fn(i64, i64) void) ProgressFunc { ProgressFunc { cell = cells.NewCell<progressFuncData>(progressFuncData { run = run }) } }
+
+fn runProgressFunc(call fn(i64, i64) void, done i64, total i64) void { call(done, total) }
+
+struct tlsData {
+    made bool
+}
+
+struct Tls implements cells.Handle<Tls> {
+    cell cells.Cell<tlsData>
+
+    fn Clone(self) Tls { Tls { cell = self.cell.Clone() } }
+
+    fn Same(self, other Tls) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoTls() Tls { Tls { cell = cells.NullCell<tlsData>() } }
+
+fn tlsFields() tlsData {
+
+    tlsData {
+        made = true
+    }
+}
+
+fn freshTls() Tls {
+
+    Tls { cell = cells.NewCell(tlsFields()) }
+}
+
+fn NewTls() Tls {
+    const made = freshTls()
+    made
+}
+
+fn TlsOwnCertificate(config UserConfig) Result<streams.Certificate, values.Fault> {
+    const got = streams.CertificateFromPem(config.CertificatePem() + "\n" + config.PrivateKeyPem()) else fault { return .Err(fault) }
+    return .Ok(got.Clone())
+}
+
+fn TlsSameCertificate(cert streams.Certificate, pem String) bool {
+    if cert.IsNull() || pem == "" return false
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = streams.CertificateFromPem(pem) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return cert.IsSame(got)
+    }
+    match failure {
+        Some(e): {
+            return false
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn TlsHandshake(baseStream streams.IOStream, asServer bool, ownValue streams.Certificate, trustedPem Option<String>, cancellable streams.Cancellable) Result<streams.IOStream, values.Fault> {
+    var conn = streams.NoIOStream()
+    if asServer {
+        const server = streams.SecureServer(baseStream, ownValue)
+        server.RequirePeerCertificate()
+        conn = server.Clone()
+    } else {
+        const client = streams.SecureClient(baseStream, "")
+        client.SetCertificate(ownValue.Clone())
+        conn = client.Clone()
+    }
+    const trustedPem2 = cells.CopyOption(trustedPem)
+    conn.OnAcceptCertificate(fn(peer streams.Certificate, errors i32) bool capture($trustedPem2) {
+        if trustedPem2.IsNone() return true
+        return TlsSameCertificate(peer, cells.OrEmpty(trustedPem2))
+    })
+    const got = conn.Handshake(cancellable) else fault { return .Err(fault) }
+    if conn.PeerCertificate().IsNull() {
+        return .Err(values.NewFault("GLib.IOError.PERMISSION_DENIED", "the peer sent no certificate"))
+    }
+    if !trustedPem.IsNone() && !TlsSameCertificate(conn.PeerCertificate(), cells.OrEmpty(trustedPem)) {
+        return .Err(values.NewFault("GLib.IOError.PERMISSION_DENIED", "the peer certificate changed"))
+    }
+    return .Ok(conn)
+}
+
+struct linkData {
+    reader streams.InputStream
+    outgoing cells.List<String>
+    writing bool
+    cancellable streams.Cancellable
+    deviceId String
+    connection streams.IOStream
+    address InetAddress
+    identity Packet
+    open bool
+    relayed bool
+    lastActivity i64
+    packetReceivedEvent cells.Signal<Packet>
+    closedEvent cells.Signal<bool>
+}
+
+struct Link implements cells.Handle<Link> {
+    cell cells.Cell<linkData>
+
+    fn Clone(self) Link { Link { cell = self.cell.Clone() } }
+
+    fn Same(self, other Link) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Reader(self) streams.InputStream { cells.Read(self.cell, fn(data linkData) streams.InputStream { data.reader.Clone() }) }
+
+    fn SetReader(self, value streams.InputStream) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.reader = value.Clone() }) }
+
+    fn Outgoing(self) cells.List<String> { cells.Read(self.cell, fn(data linkData) cells.List<String> { data.outgoing.Clone() }) }
+
+    fn SetOutgoing(self, value cells.List<String>) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.outgoing = value.Clone() }) }
+
+    fn Writing(self) bool { cells.Read(self.cell, fn(data linkData) bool { data.writing }) }
+
+    fn SetWriting(self, value bool) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.writing = value }) }
+
+    fn Cancellable(self) streams.Cancellable { cells.Read(self.cell, fn(data linkData) streams.Cancellable { data.cancellable.Clone() }) }
+
+    fn SetCancellable(self, value streams.Cancellable) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.cancellable = value.Clone() }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data linkData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn Connection(self) streams.IOStream { cells.Read(self.cell, fn(data linkData) streams.IOStream { data.connection.Clone() }) }
+
+    fn SetConnection(self, value streams.IOStream) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.connection = value.Clone() }) }
+
+    fn Address(self) InetAddress { cells.Read(self.cell, fn(data linkData) InetAddress { data.address.Clone() }) }
+
+    fn SetAddress(self, value InetAddress) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.address = value.Clone() }) }
+
+    fn Identity(self) Packet { cells.Read(self.cell, fn(data linkData) Packet { data.identity.Clone() }) }
+
+    fn SetIdentity(self, value Packet) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.identity = value.Clone() }) }
+
+    fn Open(self) bool { cells.Read(self.cell, fn(data linkData) bool { data.open }) }
+
+    fn SetOpen(self, value bool) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.open = value }) }
+
+    fn Relayed(self) bool { cells.Read(self.cell, fn(data linkData) bool { data.relayed }) }
+
+    fn SetRelayed(self, value bool) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.relayed = value }) }
+
+    fn LastActivity(self) i64 { cells.Read(self.cell, fn(data linkData) i64 { data.lastActivity }) }
+
+    fn SetLastActivity(self, value i64) void { self.cell.Edit(fn(&data linkData) void capture(value) { data.lastActivity = value }) }
+
+    fn OnPacketReceived(self, $handler fn(Packet) void) u64 { cells.Read(self.cell, fn(data linkData) cells.Signal<Packet> { data.packetReceivedEvent.Clone() }).Connect($handler) }
+
+    fn EmitPacketReceived(self, packet Packet) void { cells.Read(self.cell, fn(data linkData) cells.Signal<Packet> { data.packetReceivedEvent.Clone() }).Emit(packet) }
+
+    fn ForgetPacketReceived(self, id u64) void { cells.Read(self.cell, fn(data linkData) cells.Signal<Packet> { data.packetReceivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnClosed(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data linkData) cells.Signal<bool> { data.closedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitClosed(self) void { cells.Read(self.cell, fn(data linkData) cells.Signal<bool> { data.closedEvent.Clone() }).Emit(true) }
+
+    fn ForgetClosed(self, id u64) void { cells.Read(self.cell, fn(data linkData) cells.Signal<bool> { data.closedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data linkData) cells.Signal<Packet> { data.packetReceivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data linkData) cells.Signal<bool> { data.closedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn PeerCertificatePem(self) String {
+        return self.Connection().PeerCertificate().Pem() if !self.Connection().PeerCertificate().IsNull() else ""
+    }
+
+    fn Start(self, existing streams.InputStream) void {
+        const found = existing.Clone()
+        self.SetReader(found.Clone() if !found.IsNull() else self.Connection().Input().Clone())
+        self.Reader().SetNewlineType(streams.Newline.Lf)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            owner.ReadLoop()
+        })
+    }
+
+    fn ReadLoop(self) void {
+        while self.Open() {
+            var line Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                var len u64 = 0
+                const got = self.Reader().ReadLine(self.Cancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                line = cells.CopyOption(got)
+                break
+            }
+            match failure {
+                Some(e): {
+                    if !e.Matches("GLib.IOError.CANCELLED") {
+                        values.Debug("link " + self.DeviceId() + ": " + e.Message)
+                    }
+                    line = .None
+                }
+                None: {}
+            }
+            if line.IsNone() break
+            self.SetLastActivity(values.MonotonicMicros())
+            if cells.Strip(cells.OrEmpty(line)) == "" continue
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got = PacketParse(cells.OrEmpty(line)) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                const packet = got.Clone()
+                self.EmitPacketReceived(packet)
+                break
+            }
+            match failure2 {
+                Some(raised): {
+                    if raised.Matches("Singularity.Nearby.PacketError") {
+                        const e = raised.Clone()
+                        values.Warn("link " + self.DeviceId() + ": dropped a packet: " + e.Message)
+                    } else {
+                    }
+                }
+                None: {}
+            }
+        }
+        self.Close()
+    }
+
+    fn Send(self, packet Packet) void {
+        if !self.Open() return
+        self.Outgoing().Add(packet.Serialize())
+        if !self.Writing() {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.Flush()
+            })
+        }
+    }
+
+    fn Flush(self) void {
+        self.SetWriting(true)
+        while self.Open() && !self.Outgoing().IsEmpty() {
+            const data = self.Outgoing().RemoveAt(0)
+            var failure Option<values.Fault> = .None
+            while true {
+                var written u64 = 0
+                var count i64 = 0
+                const got = self.Connection().Output().WriteAll(values.OctetsOfText(data), &count, self.Cancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                written = values.UlongOfI64(count)
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Debug("link " + self.DeviceId() + ": write failed: " + e.Message)
+                    self.Close()
+                    break
+                }
+                None: {}
+            }
+        }
+        self.SetWriting(false)
+    }
+
+    fn Close(self) void {
+        if !self.Open() return
+        self.SetOpen(false)
+        self.Cancellable().Cancel()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            discard owner.Connection().Close(streams.NoCancellable())
+        })
+        self.EmitClosed()
+    }
+}
+
+fn NoLink() Link { Link { cell = cells.NullCell<linkData>() } }
+
+fn linkFields() linkData {
+
+    linkData {
+        reader = streams.NoInputStream()
+        outgoing = cells.Texts()
+        writing = false
+        cancellable = streams.NewCancellable()
+        deviceId = ""
+        connection = streams.NoIOStream()
+        address = NoInetAddress()
+        identity = NoPacket()
+        open = true
+        relayed = false
+        lastActivity = values.MonotonicMicros()
+        packetReceivedEvent = cells.NewSignal<Packet>()
+        closedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshLink() Link {
+
+    Link { cell = cells.NewCell(linkFields()) }
+}
+
+fn NewLink(deviceId String, connection streams.IOStream, address InetAddress, identity Packet) Link {
+    const made = freshLink()
+    made.SetDeviceId(strings.Copy(deviceId))
+    made.SetConnection(connection.Clone())
+    made.SetAddress(address.Clone())
+    made.SetIdentity(identity.Clone())
+    made
+}
+
+struct payloadServerData {
+    listener streams.SocketListener
+    port i32
+}
+
+struct PayloadServer implements cells.Handle<PayloadServer> {
+    cell cells.Cell<payloadServerData>
+
+    fn Clone(self) PayloadServer { PayloadServer { cell = self.cell.Clone() } }
+
+    fn Same(self, other PayloadServer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Listener(self) streams.SocketListener { cells.Read(self.cell, fn(data payloadServerData) streams.SocketListener { data.listener.Clone() }) }
+
+    fn SetListener(self, value streams.SocketListener) void { self.cell.Edit(fn(&data payloadServerData) void capture(value) { data.listener = value.Clone() }) }
+
+    fn Port(self) i32 { cells.Read(self.cell, fn(data payloadServerData) i32 { data.port }) }
+
+    fn SetPort(self, value i32) void { self.cell.Edit(fn(&data payloadServerData) void capture(value) { data.port = value }) }
+
+    fn Serve(self, source streams.InputStream, size i64, ownValue streams.Certificate, trustedPem String, cancellable streams.Cancellable, progress ProgressFunc) Result<bool, values.Fault> {
+        const owner = self.Clone()
+        const timeoutValue = sit.AddTimeoutSeconds(0, 60, fn() bool capture($owner) {
+            owner.Listener().Stop()
+            return false
+        })
+        var socket = streams.NoIOStream()
+        var left Option<values.Fault> = .None
+        while true {
+            const got = self.Listener().Accept(cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            socket = got.Clone()
+            break
+        }
+        discard sit.RemoveSource(timeoutValue)
+        self.Listener().Stop()
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        if socket.IsNull() {
+            return .Err(values.NewFault("GLib.IOError.TIMED_OUT", "the other device did not connect"))
+        }
+        const got = TlsHandshake(socket, true, ownValue, .Some(strings.Copy(trustedPem)), cancellable) else fault { return .Err(fault) }
+        const tls = got.Clone()
+        const got2 = Copy(source, tls.Output(), size, cancellable, progress) else fault { return .Err(fault) }
+        const got3 = tls.Close(streams.NoCancellable()) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Cancel(self) void {
+        self.Listener().Stop()
+    }
+}
+
+fn NoPayloadServer() PayloadServer { PayloadServer { cell = cells.NullCell<payloadServerData>() } }
+
+fn payloadServerFields() payloadServerData {
+
+    payloadServerData {
+        listener = streams.NoSocketListener()
+        port = 0
+    }
+}
+
+fn freshPayloadServer() PayloadServer {
+
+    PayloadServer { cell = cells.NewCell(payloadServerFields()) }
+}
+
+fn NewPayloadServer(system SystemConfig) Result<PayloadServer, values.Fault> {
+    const made = freshPayloadServer()
+    var p = system.TransferPortMin()
+    while p <= system.TransferPortMax() {
+        match streams.ListenOnPort(values.UshortOfI32(p)) {
+            Ok(listener): {
+                made.SetListener(listener)
+                made.SetPort(p)
+                return .Ok(made)
+            }
+            Err(e): { discard e }
+        }
+        p += 1
+    }
+    return .Err(values.NewFault("GLib.IOError.ADDRESS_IN_USE", "no free port for the transfer"))
+}
+
+fn Copy(from streams.InputStream, to streams.OutputStream, size i64, cancellable streams.Cancellable, progress ProgressFunc) Result<i64, values.Fault> {
+    const buffer = values.NewOctets(65536)
+    var done i64 = 0
+    var lastReport i64 = 0
+    while size < 0 || done < size {
+        var want = values.UlongOfI32(buffer.Size())
+        if size >= 0 && values.UlongOfI64(size - done) < want {
+            want = values.UlongOfI64(size - done)
+        }
+        const got = from.Read(buffer.Slice(0, values.IntOfU64(want)), cancellable) else fault { return .Err(fault) }
+        const n = got
+        if n <= 0 break
+        var written u64 = 0
+        var count i64 = 0
+        const got2 = to.WriteAll(buffer.Slice(0, values.IntOfI64(n)), &count, cancellable) else fault { return .Err(fault) }
+        written = values.UlongOfI64(count)
+        done += n
+        if !progress.IsNull() && (done - lastReport > 262144 || done == size) {
+            lastReport = done
+            progress.Call(done, size)
+        }
+    }
+    const got = to.Flush(cancellable) else fault { return .Err(fault) }
+    if size >= 0 && done < size {
+        return .Err(values.NewFault("GLib.IOError.PARTIAL_INPUT", "the transfer stopped at " + format.I64(done) + " of " + format.I64(size)))
+    }
+    return .Ok(done)
+}
+
+fn ConnectPayload(address InetAddress, port i32, ownValue streams.Certificate, trustedPem String, cancellable streams.Cancellable) Result<streams.IOStream, values.Fault> {
+    const client = streams.NewSocketClient()
+    client.SetTimeout(15)
+    const got = client.Connect(streams.HostAddress(address.ToText(), values.UshortOfI32(port)), cancellable) else fault { return .Err(fault) }
+    const socket = got.Clone()
+    const got2 = TlsHandshake(socket, false, ownValue, .Some(strings.Copy(trustedPem)), cancellable) else fault { return .Err(fault) }
+    return .Ok(got2.Clone())
+}

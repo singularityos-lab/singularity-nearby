@@ -1,0 +1,785 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct quickShareWireData {
+    encryptKey values.Octets
+    decryptKey values.Octets
+    sendHmac values.Octets
+    recvHmac values.Octets
+    sendSeq i32
+    recvSeq i32
+    partial cells.Map<String, values.Octets>
+    writing bool
+    writers cells.List<QuickShareWaiter>
+    stream streams.IOStream
+    isClient bool
+    authPin String
+}
+
+struct QuickShareWire implements cells.Handle<QuickShareWire> {
+    cell cells.Cell<quickShareWireData>
+
+    fn Clone(self) QuickShareWire { QuickShareWire { cell = self.cell.Clone() } }
+
+    fn Same(self, other QuickShareWire) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn EncryptKey(self) values.Octets { cells.Read(self.cell, fn(data quickShareWireData) values.Octets { data.encryptKey.Clone() }) }
+
+    fn SetEncryptKey(self, value values.Octets) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.encryptKey = value.Clone() }) }
+
+    fn DecryptKey(self) values.Octets { cells.Read(self.cell, fn(data quickShareWireData) values.Octets { data.decryptKey.Clone() }) }
+
+    fn SetDecryptKey(self, value values.Octets) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.decryptKey = value.Clone() }) }
+
+    fn SendHmac(self) values.Octets { cells.Read(self.cell, fn(data quickShareWireData) values.Octets { data.sendHmac.Clone() }) }
+
+    fn SetSendHmac(self, value values.Octets) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.sendHmac = value.Clone() }) }
+
+    fn RecvHmac(self) values.Octets { cells.Read(self.cell, fn(data quickShareWireData) values.Octets { data.recvHmac.Clone() }) }
+
+    fn SetRecvHmac(self, value values.Octets) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.recvHmac = value.Clone() }) }
+
+    fn SendSeq(self) i32 { cells.Read(self.cell, fn(data quickShareWireData) i32 { data.sendSeq }) }
+
+    fn SetSendSeq(self, value i32) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.sendSeq = value }) }
+
+    fn RecvSeq(self) i32 { cells.Read(self.cell, fn(data quickShareWireData) i32 { data.recvSeq }) }
+
+    fn SetRecvSeq(self, value i32) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.recvSeq = value }) }
+
+    fn Partial(self) cells.Map<String, values.Octets> { cells.Read(self.cell, fn(data quickShareWireData) cells.Map<String, values.Octets> { data.partial.Clone() }) }
+
+    fn SetPartial(self, value cells.Map<String, values.Octets>) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.partial = value.Clone() }) }
+
+    fn Writing(self) bool { cells.Read(self.cell, fn(data quickShareWireData) bool { data.writing }) }
+
+    fn SetWriting(self, value bool) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.writing = value }) }
+
+    fn Writers(self) cells.List<QuickShareWaiter> { cells.Read(self.cell, fn(data quickShareWireData) cells.List<QuickShareWaiter> { data.writers.Clone() }) }
+
+    fn SetWriters(self, value cells.List<QuickShareWaiter>) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.writers = value.Clone() }) }
+
+    fn Stream(self) streams.IOStream { cells.Read(self.cell, fn(data quickShareWireData) streams.IOStream { data.stream.Clone() }) }
+
+    fn SetStream(self, value streams.IOStream) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.stream = value.Clone() }) }
+
+    fn IsClient(self) bool { cells.Read(self.cell, fn(data quickShareWireData) bool { data.isClient }) }
+
+    fn SetIsClient(self, value bool) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.isClient = value }) }
+
+    fn AuthPin(self) String { cells.Read(self.cell, fn(data quickShareWireData) String { strings.Copy(data.authPin) }) }
+
+    fn SetAuthPin(self, value String) void { self.cell.Edit(fn(&data quickShareWireData) void capture(value) { data.authPin = strings.Copy(value) }) }
+
+    fn ReadFrame(self, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const header = values.NewOctets(4)
+        var got u64 = 0
+        var count i64 = 0
+        const got2 = self.Stream().Input().ReadAll(header, &count, cancellable) else fault { return .Err(fault) }
+        got = values.UlongOfI64(count)
+        if got != 4 {
+            return .Err(values.NewFault("GLib.IOError.CLOSED", "connection closed"))
+        }
+        const len = (((u32.From(header.At(0)) << 24) | (u32.From(header.At(1)) << 16)) | (u32.From(header.At(2)) << 8)) | u32.From(header.At(3))
+        if len > values.UintOfI32(QuickShareWireMaxFrame()) {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "frame of " + format.U32(len) + " bytes"))
+        }
+        const body = values.NewOctets(values.IntOfU32(len))
+        if len > 0 {
+            var count2 i64 = 0
+            const got3 = self.Stream().Input().ReadAll(body, &count2, cancellable) else fault { return .Err(fault) }
+            got = values.UlongOfI64(count2)
+            if got != u64.From(len) {
+                return .Err(values.NewFault("GLib.IOError.CLOSED", "connection closed"))
+            }
+        }
+        return .Ok(body.Copy())
+    }
+
+    fn WriteFrame(self, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const buf = values.NewOctets(0)
+        const len = values.UintOfI32(data.Size())
+        buf.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU32(len >> 24)), i32.From(values.ByteOfU32(len >> 16)), i32.From(values.ByteOfU32(len >> 8)), i32.From(values.ByteOfU32(len))]))
+        buf.AddAll(data)
+        while self.Writing() {
+            const waiter = NewQuickShareWaiter()
+            const waiting = fibers.Current()
+            const resume = NewSourceFunc(fn() bool capture($waiting) {
+                waiting.Resume()
+                false
+            })
+            waiter.SetResume(resume.Clone())
+            self.Writers().Add(waiter.Clone())
+            fibers.Pause()
+        }
+        self.SetWriting(true)
+        var left Option<values.Fault> = .None
+        while true {
+            var written u64 = 0
+            var count i64 = 0
+            const got = self.Stream().Output().WriteAll(buf, &count, cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            written = values.UlongOfI64(count)
+            break
+        }
+        self.SetWriting(false)
+        const next = self.Writers().RemoveAt(0)
+        if !next.IsNull() {
+            const hook = next.Resume()
+            discard sit.AddIdle(200, fn() bool capture($hook) { hook.Call() })
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn Derive(self, clientInit values.Octets, serverInit values.Octets, shared values.Octets) Result<bool, values.Fault> {
+        const derived = CryptoSha256(shared)
+        const info = QuickShareWireCat(clientInit, serverInit)
+        const got = CryptoHkdfSha256(derived, QuickShareWireTextBytes("UKEY2 v1 auth"), info, 32) else fault { return .Err(fault) }
+        const auth = got.Clone()
+        const got2 = CryptoHkdfSha256(derived, QuickShareWireTextBytes("UKEY2 v1 next"), info, 32) else fault { return .Err(fault) }
+        const next = got2.Clone()
+        const d2dSalt = QuickShareWireHexBytes("82AA55A0D397F88346CA1CEE8D3909B95F13FA7DEB1D4AB38376B8256DA85510")
+        const smSalt = QuickShareWireHexBytes("BF9D2A53C63616D75DB0A7165B91C1EF73E537F2427405FA23610A4BE657642E")
+        const got3 = CryptoHkdfSha256(next, d2dSalt, QuickShareWireTextBytes("client"), 32) else fault { return .Err(fault) }
+        const clientKey = got3.Clone()
+        const got4 = CryptoHkdfSha256(next, d2dSalt, QuickShareWireTextBytes("server"), 32) else fault { return .Err(fault) }
+        const serverKey = got4.Clone()
+        const ownValue = clientKey.Clone() if self.IsClient() else serverKey.Clone()
+        const other = serverKey.Clone() if self.IsClient() else clientKey.Clone()
+        const got5 = CryptoHkdfSha256(ownValue, smSalt, QuickShareWireTextBytes("ENC:2"), 32) else fault { return .Err(fault) }
+        self.SetEncryptKey(got5.Clone())
+        const got6 = CryptoHkdfSha256(ownValue, smSalt, QuickShareWireTextBytes("SIG:1"), 32) else fault { return .Err(fault) }
+        self.SetSendHmac(got6.Clone())
+        const got7 = CryptoHkdfSha256(other, smSalt, QuickShareWireTextBytes("ENC:2"), 32) else fault { return .Err(fault) }
+        self.SetDecryptKey(got7.Clone())
+        const got8 = CryptoHkdfSha256(other, smSalt, QuickShareWireTextBytes("SIG:1"), 32) else fault { return .Err(fault) }
+        self.SetRecvHmac(got8.Clone())
+        self.SetAuthPin(QuickShareWirePinOf(auth))
+        .Ok(true)
+    }
+
+    fn HandshakeServer(self, first values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const got = NewProtoReader(first) else fault { return .Err(fault) }
+        const initMsg = got.Clone()
+        if initMsg.Uint(1, 0) != values.UlongOfI32(QuickShareWireUkeyClientInit()) {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected a client hello"))
+        }
+        const got2 = NewProtoReader(initMsg.BytesOrEmpty(2)) else fault { return .Err(fault) }
+        const init = got2.Clone()
+        if init.Uint(1, 0) != 1 {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "UKEY2 version " + format.U64(init.Uint(1, 0))))
+        }
+        if init.Text(4, "") != QuickShareWireNextProtocol() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "unsupported cipher " + init.Text(4, "")))
+        }
+        var commitment = values.NoOctets()
+        const got3 = init.Messages(3) else fault { return .Err(fault) }
+        for c in got3.Items() {
+            if c.Uint(1, 0) == values.UlongOfI32(QuickShareWireCipherP256Sha512()) {
+                commitment = c.Bytes(2)
+            }
+        }
+        if commitment.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "no P-256 commitment"))
+        }
+        var secret = values.NoOctets()
+        var x = values.NoOctets()
+        var y = values.NoOctets()
+        const got4 = CryptoP256Generate() else fault { return .Err(fault) }
+        secret = got4.Secret.Clone()
+        x = got4.X.Clone()
+        y = got4.Y.Clone()
+        const serverInit = NewProtoWriter()
+        discard serverInit.Uint(1, 1)
+        const got5 = CryptoRandom(32) else fault { return .Err(fault) }
+        discard serverInit.Bytes(2, got5)
+        discard serverInit.Uint(3, values.UlongOfI32(QuickShareWireCipherP256Sha512()))
+        discard serverInit.Message(4, QuickShareWirePublicKey(x, y))
+        const serverMsg = NewProtoWriter()
+        discard serverMsg.Uint(1, values.UlongOfI32(QuickShareWireUkeyServerInit()))
+        discard serverMsg.Message(2, serverInit)
+        const serverBytes = serverMsg.Finish()
+        const done = self.WriteFrame(serverBytes, cancellable) else fault { return .Err(fault) }
+        discard done
+        const got6 = self.ReadFrame(cancellable) else fault { return .Err(fault) }
+        const finishBytes = got6.Clone()
+        if CryptoSha512(finishBytes).Compare(commitment) != 0 {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "the client changed its key"))
+        }
+        const got7 = NewProtoReader(finishBytes) else fault { return .Err(fault) }
+        const finishMsg = got7.Clone()
+        if finishMsg.Uint(1, 0) != values.UlongOfI32(QuickShareWireUkeyClientFinish()) {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected the client key"))
+        }
+        const got8 = NewProtoReader(finishMsg.BytesOrEmpty(2)) else fault { return .Err(fault) }
+        const finish = got8.Clone()
+        const got9 = finish.Message(1) else fault { return .Err(fault) }
+        const key = got9.Clone()
+        if key.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "missing client key"))
+        }
+        var px = values.NoOctets()
+        var py = values.NoOctets()
+        const done2 = QuickShareWireReadPublicKey(key, &px, &py) else fault { return .Err(fault) }
+        discard done2
+        const got10 = CryptoP256Shared(KeyPair { Secret = secret.Clone() X = x.Clone() Y = y.Clone() }, px, py) else fault { return .Err(fault) }
+        const done3 = self.Derive(first, serverBytes, got10) else fault { return .Err(fault) }
+        discard done3
+        .Ok(true)
+    }
+
+    fn HandshakeClient(self, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        var secret = values.NoOctets()
+        var x = values.NoOctets()
+        var y = values.NoOctets()
+        const got = CryptoP256Generate() else fault { return .Err(fault) }
+        secret = got.Secret.Clone()
+        x = got.X.Clone()
+        y = got.Y.Clone()
+        const finish = NewProtoWriter()
+        discard finish.Message(1, QuickShareWirePublicKey(x, y))
+        const finishMsg = NewProtoWriter()
+        discard finishMsg.Uint(1, values.UlongOfI32(QuickShareWireUkeyClientFinish()))
+        discard finishMsg.Message(2, finish)
+        const finishBytes = finishMsg.Finish()
+        const commitment = NewProtoWriter()
+        discard commitment.Uint(1, values.UlongOfI32(QuickShareWireCipherP256Sha512()))
+        discard commitment.Bytes(2, CryptoSha512(finishBytes))
+        const init = NewProtoWriter()
+        discard init.Uint(1, 1)
+        const got2 = CryptoRandom(32) else fault { return .Err(fault) }
+        discard init.Bytes(2, got2)
+        discard init.Message(3, commitment)
+        discard init.Text(4, QuickShareWireNextProtocol())
+        const initMsg = NewProtoWriter()
+        discard initMsg.Uint(1, values.UlongOfI32(QuickShareWireUkeyClientInit()))
+        discard initMsg.Message(2, init)
+        const initBytes = initMsg.Finish()
+        const done = self.WriteFrame(initBytes, cancellable) else fault { return .Err(fault) }
+        discard done
+        const got3 = self.ReadFrame(cancellable) else fault { return .Err(fault) }
+        const serverBytes = got3.Clone()
+        const got4 = NewProtoReader(serverBytes) else fault { return .Err(fault) }
+        const serverMsg = got4.Clone()
+        if serverMsg.Uint(1, 0) != values.UlongOfI32(QuickShareWireUkeyServerInit()) {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected the server hello"))
+        }
+        const got5 = NewProtoReader(serverMsg.BytesOrEmpty(2)) else fault { return .Err(fault) }
+        const serverInit = got5.Clone()
+        if serverInit.Uint(3, 0) != values.UlongOfI32(QuickShareWireCipherP256Sha512()) {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "server chose cipher " + format.U64(serverInit.Uint(3, 0))))
+        }
+        const got6 = serverInit.Message(4) else fault { return .Err(fault) }
+        const key = got6.Clone()
+        if key.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "missing server key"))
+        }
+        var px = values.NoOctets()
+        var py = values.NoOctets()
+        const done2 = QuickShareWireReadPublicKey(key, &px, &py) else fault { return .Err(fault) }
+        discard done2
+        const done3 = self.WriteFrame(finishBytes, cancellable) else fault { return .Err(fault) }
+        discard done3
+        const got7 = CryptoP256Shared(KeyPair { Secret = secret.Clone() X = x.Clone() Y = y.Clone() }, px, py) else fault { return .Err(fault) }
+        const done4 = self.Derive(initBytes, serverBytes, got7) else fault { return .Err(fault) }
+        discard done4
+        .Ok(true)
+    }
+
+    fn SendSecure(self, frame ProtoWriter, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        self.SetSendSeq(self.SendSeq() + 1)
+        const d2d = NewProtoWriter()
+        discard d2d.Bytes(1, frame.Data())
+        discard d2d.Uint(2, u64.From(values.UintOfI32(self.SendSeq())))
+        const got = CryptoRandom(16) else fault { return .Err(fault) }
+        const iv = got.Clone()
+        const got2 = CryptoAesCbcEncrypt(self.EncryptKey(), iv, d2d.Finish()) else fault { return .Err(fault) }
+        const body = got2.Clone()
+        const meta = NewProtoWriter()
+        discard meta.Uint(1, 13)
+        discard meta.Uint(2, 1)
+        const header = NewProtoWriter()
+        discard header.Uint(1, 1)
+        discard header.Uint(2, 2)
+        discard header.Bytes(5, iv)
+        discard header.Message(6, meta)
+        const hab = NewProtoWriter()
+        discard hab.Message(1, header)
+        discard hab.Bytes(2, body)
+        const habBytes = hab.Finish()
+        const secure = NewProtoWriter()
+        discard secure.Bytes(1, habBytes)
+        discard secure.Bytes(2, CryptoHmacSha256(self.SendHmac(), habBytes))
+        const done = self.WriteFrame(secure.Data(), cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn ReadSecure(self, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.ReadFrame(cancellable) else fault { return .Err(fault) }
+        const data = got.Clone()
+        const got2 = NewProtoReader(data) else fault { return .Err(fault) }
+        const secure = got2.Clone()
+        const habBytes = secure.BytesOrEmpty(1)
+        const sig = secure.BytesOrEmpty(2)
+        if CryptoHmacSha256(self.RecvHmac(), habBytes).Compare(sig) != 0 {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "bad message signature"))
+        }
+        const got3 = NewProtoReader(habBytes) else fault { return .Err(fault) }
+        const hab = got3.Clone()
+        const got4 = hab.Message(1) else fault { return .Err(fault) }
+        const header = got4.Clone()
+        if header.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "message without header"))
+        }
+        const iv = header.BytesOrEmpty(5)
+        const got5 = CryptoAesCbcDecrypt(self.DecryptKey(), iv, hab.BytesOrEmpty(2)) else fault { return .Err(fault) }
+        const plain = got5.Clone()
+        const got6 = NewProtoReader(plain) else fault { return .Err(fault) }
+        const d2d = got6.Clone()
+        const seq = values.IntOfU64(d2d.Uint(2, 0))
+        self.SetRecvSeq(self.RecvSeq() + 1)
+        if seq != self.RecvSeq() {
+            return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "message " + format.I32(self.RecvSeq()) + " arrived as " + format.I32(seq)))
+        }
+        return .Ok(d2d.BytesOrEmpty(1))
+    }
+
+    fn SendBytesPayload(self, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const id = QuickShareWireRandomId()
+        const header = NewProtoWriter()
+        discard header.Int(1, id)
+        discard header.Uint(2, values.UlongOfI32(QuickShareWirePayloadBytes()))
+        discard header.Int(3, i64.From(data.Size()))
+        discard header.Flag(4, false)
+        const chunk = NewProtoWriter()
+        discard chunk.Uint(1, 0)
+        discard chunk.Int(2, 0)
+        discard chunk.Bytes(3, data)
+        const transfer = NewProtoWriter()
+        discard transfer.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+        discard transfer.Message(2, header)
+        discard transfer.Message(3, chunk)
+        const done = self.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, transfer), cancellable) else fault { return .Err(fault) }
+        discard done
+        const last = NewProtoWriter()
+        discard last.Uint(1, values.UlongOfI32(QuickShareWireChunkLast()))
+        discard last.Int(2, i64.From(data.Size()))
+        const end = NewProtoWriter()
+        discard end.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+        discard end.Message(2, header)
+        discard end.Message(3, last)
+        const done2 = self.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, end), cancellable) else fault { return .Err(fault) }
+        discard done2
+        .Ok(true)
+    }
+
+    fn SendSharing(self, typeValue i32, field i32, body ProtoWriter, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const v1 = NewProtoWriter()
+        discard v1.Uint(1, values.UlongOfI32(typeValue))
+        if !body.IsNull() {
+            discard v1.Message(field, body)
+        }
+        const frame = NewProtoWriter()
+        discard frame.Uint(1, 1)
+        discard frame.Message(2, v1)
+        const done = self.SendBytesPayload(frame.Data(), cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn SendPairedKeyEncryption(self, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const body = NewProtoWriter()
+        const got = CryptoRandom(72) else fault { return .Err(fault) }
+        discard body.Bytes(1, got)
+        const got2 = CryptoRandom(6) else fault { return .Err(fault) }
+        discard body.Bytes(2, got2)
+        const done = self.SendSharing(QuickShareWireSharingPairedKeyEncryption(), 4, body, cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn SendPairedKeyResult(self, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const body = NewProtoWriter()
+        discard body.Uint(1, 3)
+        const done = self.SendSharing(QuickShareWireSharingPairedKeyResult(), 5, body, cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn SendKeepAlive(self, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const body = NewProtoWriter()
+        discard body.Flag(1, true)
+        const done = self.SendSecure(QuickShareWireOffline(QuickShareWireFrameKeepAlive(), 6, body), cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn SendDisconnection(self, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const body = NewProtoWriter()
+        discard body.Flag(1, true)
+        const done = self.SendSecure(QuickShareWireOffline(QuickShareWireFrameDisconnection(), 7, body), cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn SendFile(self, payloadId i64, input streams.InputStream, size i64, name String, cancellable streams.Cancellable, progress SendProgress) Result<bool, values.Fault> {
+        const header = NewProtoWriter()
+        discard header.Int(1, payloadId)
+        discard header.Uint(2, values.UlongOfI32(QuickShareWirePayloadFile()))
+        discard header.Int(3, size)
+        discard header.Flag(4, false)
+        discard header.Text(5, name)
+        var offset i64 = 0
+        const buf = values.NewOctets(QuickShareWireChunk())
+        while offset < size {
+            var got u64 = 0
+            var count i64 = 0
+            const got2 = input.ReadAll(buf.Slice(0, values.IntOfI64(values.MinLong(i64.From(QuickShareWireChunk()), size - offset))), &count, cancellable) else fault { return .Err(fault) }
+            got = values.UlongOfI64(count)
+            if got == 0 {
+                return .Err(values.NewFault("GLib.IOError.PARTIAL_INPUT", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s became shorter while sending"), name)))
+            }
+            const chunk = NewProtoWriter()
+            discard chunk.Uint(1, 0)
+            discard chunk.Int(2, offset)
+            discard chunk.Bytes(3, buf.Slice(0, values.IntOfU64(got)))
+            const transfer = NewProtoWriter()
+            discard transfer.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+            discard transfer.Message(2, header)
+            discard transfer.Message(3, chunk)
+            const done = self.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, transfer), cancellable) else fault { return .Err(fault) }
+            discard done
+            offset += values.LongOfU64(got)
+            progress.Call(offset, size)
+        }
+        const last = NewProtoWriter()
+        discard last.Uint(1, values.UlongOfI32(QuickShareWireChunkLast()))
+        discard last.Int(2, offset)
+        const end = NewProtoWriter()
+        discard end.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+        discard end.Message(2, header)
+        discard end.Message(3, last)
+        const done = self.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, end), cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn CollectBytes(self, transfer ProtoReader, &id i64) Result<values.Octets, values.Fault> {
+        const got = transfer.Message(2) else fault { return .Err(fault) }
+        const header = got.Clone()
+        const got2 = transfer.Message(3) else fault { return .Err(fault) }
+        const chunk = got2.Clone()
+        id = header.Int(1, 0) if !header.IsNull() else 0
+        if header.IsNull() || chunk.IsNull() return .Ok(values.NoOctets())
+        const key = format.I64(id)
+        var buf = values.ValueOr<values.Octets>(self.Partial().Get(key), values.NoOctets())
+        if buf.IsNull() {
+            buf = values.NewOctets(0)
+            self.Partial().Set(strings.Copy(key), buf.Clone())
+        }
+        const body = chunk.Bytes(3)
+        if !body.IsNull() {
+            if i64.From(buf.Size()) + i64.From(body.Size()) > i64.From(QuickShareWireMaxFrame()) {
+                return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "payload too large"))
+            }
+            buf.AddAll(body)
+        }
+        if (chunk.Uint(1, 0) & values.UlongOfI32(QuickShareWireChunkLast())) == 0 return .Ok(values.NoOctets())
+        discard self.Partial().Unset(key)
+        return .Ok(buf.Copy())
+    }
+
+    fn Close(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Stream().Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+    }
+}
+
+fn NoQuickShareWire() QuickShareWire { QuickShareWire { cell = cells.NullCell<quickShareWireData>() } }
+
+fn quickShareWireFields() quickShareWireData {
+
+    quickShareWireData {
+        encryptKey = values.NoOctets()
+        decryptKey = values.NoOctets()
+        sendHmac = values.NoOctets()
+        recvHmac = values.NoOctets()
+        sendSeq = 0
+        recvSeq = 0
+        partial = cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        writing = false
+        writers = cells.Handles<QuickShareWaiter>()
+        stream = streams.NoIOStream()
+        isClient = false
+        authPin = ""
+    }
+}
+
+fn freshQuickShareWire() QuickShareWire {
+
+    QuickShareWire { cell = cells.NewCell(quickShareWireFields()) }
+}
+
+fn NewQuickShareWire(stream streams.IOStream, isClient bool) QuickShareWire {
+    const made = freshQuickShareWire()
+    made.SetStream(stream.Clone())
+    made.SetIsClient(isClient)
+    made
+}
+
+fn QuickShareWireMaxFrame() i32 { 5 * 1024 * 1024 }
+
+fn QuickShareWireChunk() i32 { 512 * 1024 }
+
+fn QuickShareWireNextProtocol() String { "AES_256_CBC-HMAC_SHA256" }
+
+fn QuickShareWireCipherP256Sha512() i32 { 100 }
+
+fn QuickShareWireFrameConnectionRequest() i32 { 1 }
+
+fn QuickShareWireFrameConnectionResponse() i32 { 2 }
+
+fn QuickShareWireFramePayloadTransfer() i32 { 3 }
+
+fn QuickShareWireFrameKeepAlive() i32 { 5 }
+
+fn QuickShareWireFrameDisconnection() i32 { 6 }
+
+fn QuickShareWirePayloadBytes() i32 { 1 }
+
+fn QuickShareWirePayloadFile() i32 { 2 }
+
+fn QuickShareWirePacketData() i32 { 1 }
+
+fn QuickShareWireChunkLast() i32 { 1 }
+
+fn QuickShareWireSharingIntroduction() i32 { 1 }
+
+fn QuickShareWireSharingResponse() i32 { 2 }
+
+fn QuickShareWireSharingPairedKeyEncryption() i32 { 3 }
+
+fn QuickShareWireSharingPairedKeyResult() i32 { 4 }
+
+fn QuickShareWireSharingCancel() i32 { 6 }
+
+fn QuickShareWireResponseAccept() i32 { 1 }
+
+fn QuickShareWireResponseReject() i32 { 2 }
+
+fn QuickShareWireUkeyClientInit() i32 { 2 }
+
+fn QuickShareWireUkeyServerInit() i32 { 3 }
+
+fn QuickShareWireUkeyClientFinish() i32 { 4 }
+
+fn QuickShareWireOsLinux() i32 { 100 }
+
+fn QuickShareWireMediumWifiLan() i32 { 5 }
+
+fn QuickShareWireCat(a values.Octets, b values.Octets) values.Octets {
+    const buf = values.NewOctets(0)
+    buf.AddAll(a)
+    buf.AddAll(b)
+    return buf.Copy()
+}
+
+fn QuickShareWireTextBytes(s String) values.Octets {
+    return values.OctetsOfText(s)
+}
+
+fn QuickShareWireHexBytes(hex String) values.Octets {
+    const b = values.NewOctets(cells.Length(hex) / 2)
+    for i in range(0, b.Size(), 1) {
+        b.Set(i, values.ByteOfI32(values.ShlI32(values.HexDigitValue(values.UintOfI8(values.SmallOfU8(cells.ByteAt(hex, 2 * i)))), 4) | values.HexDigitValue(values.UintOfI8(values.SmallOfU8(cells.ByteAt(hex, 2 * i + 1))))))
+    }
+    return b.Copy()
+}
+
+fn QuickShareWireBase64url(data values.Octets) String {
+    return values.Replaced(values.Replaced(values.Replaced(values.EncodeBase64(data), "+", "-"), "/", "_"), "=", "")
+}
+
+fn QuickShareWireUnbase64url(text String) values.Octets {
+    var s = values.Replaced(values.Replaced(text, "-", "+"), "_", "/")
+    while cells.Length(s) % 4 != 0 {
+        s += "="
+    }
+    const outData = values.DecodeBase64(s)
+    return (outData.Clone() if outData.Size() > 0 else values.NoOctets()).Copy()
+}
+
+fn QuickShareWireRandomId() i64 {
+    return values.ShlI64(i64.From(values.RandomUint() & 0x7fffffff), 31) | i64.From(values.RandomUint() & 0x7fffffff)
+}
+
+fn QuickShareWirePinOf(auth values.Octets) String {
+    var hash = 0
+    var multiplier = 1
+    for b in auth.Items() {
+        const signedByte = i32.From(b) - 256 if i32.From(b) > 127 else i32.From(b)
+        hash = (hash + signedByte * multiplier) % 9973
+        multiplier = values.MulI32(multiplier, 31) % 9973
+    }
+    return values.PadZero(format.I32(values.AbsI32(hash)), 4)
+}
+
+fn QuickShareWireBigInteger(coord values.Octets) values.Octets {
+    const c = coord.Clone()
+    if c.Size() > 0 && (i32.From(c.At(0)) & 0x80) != 0 {
+        const outData = values.NewOctets(c.Size() + 1)
+        outData.Set(0, 0)
+        outData.Write(1, c, 0, c.Size())
+        return outData.Copy()
+    }
+    return c.Copy()
+}
+
+fn QuickShareWireCoordinate(raw values.Octets) Result<values.Octets, values.Fault> {
+    const d = raw.Clone()
+    var start = 0
+    while d.Size() - start > 32 && i32.From(d.At(start)) == 0 {
+        start += 1
+    }
+    if d.Size() - start > 32 {
+        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "public key coordinate too long"))
+    }
+    const outData = values.NewOctets(32)
+    outData.Write(32 - (d.Size() - start), d, start, d.Size() - start)
+    return .Ok(outData.Copy())
+}
+
+fn QuickShareWirePublicKey(x values.Octets, y values.Octets) ProtoWriter {
+    const ec = NewProtoWriter()
+    discard ec.Bytes(1, QuickShareWireBigInteger(x))
+    discard ec.Bytes(2, QuickShareWireBigInteger(y))
+    const key = NewProtoWriter()
+    discard key.Uint(1, 1)
+    discard key.Message(2, ec)
+    return key
+}
+
+fn QuickShareWireReadPublicKey(key ProtoReader, &x values.Octets, &y values.Octets) Result<bool, values.Fault> {
+    if key.Uint(1, 0) != 1 {
+        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "not a P-256 key"))
+    }
+    const got = key.Message(2) else fault { return .Err(fault) }
+    const ec = got.Clone()
+    if ec.IsNull() {
+        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "missing P-256 key"))
+    }
+    const got2 = QuickShareWireCoordinate(ec.BytesOrEmpty(1)) else fault { return .Err(fault) }
+    x = got2.Clone()
+    const got3 = QuickShareWireCoordinate(ec.BytesOrEmpty(2)) else fault { return .Err(fault) }
+    y = got3.Clone()
+    .Ok(true)
+}
+
+fn QuickShareWireOffline(typeValue i32, field i32, body ProtoWriter) ProtoWriter {
+    const v1 = NewProtoWriter()
+    discard v1.Uint(1, values.UlongOfI32(typeValue))
+    if !body.IsNull() {
+        discard v1.Message(field, body)
+    }
+    const frame = NewProtoWriter()
+    discard frame.Uint(1, 1)
+    discard frame.Message(2, v1)
+    return frame
+}
+
+fn QuickShareWireParseOffline(data values.Octets, &typeValue i32) Result<ProtoReader, values.Fault> {
+    const got = NewProtoReader(data) else fault { return .Err(fault) }
+    const frame = got.Clone()
+    const got2 = frame.Message(2) else fault { return .Err(fault) }
+    const v1 = got2.Clone()
+    if v1.IsNull() {
+        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "frame without a body"))
+    }
+    typeValue = values.IntOfU64(v1.Uint(1, 0))
+    return .Ok(v1)
+}
+
+fn QuickShareWireConnectionResponse(accept bool) ProtoWriter {
+    const os = NewProtoWriter()
+    discard os.Uint(1, values.UlongOfI32(QuickShareWireOsLinux()))
+    const resp = NewProtoWriter()
+    discard resp.Uint(1, 0 if accept else 1)
+    discard resp.Uint(3, values.UlongOfI32(QuickShareWireResponseAccept() if accept else QuickShareWireResponseReject()))
+    discard resp.Message(4, os)
+    return QuickShareWireOffline(QuickShareWireFrameConnectionResponse(), 3, resp)
+}
+
+fn QuickShareWireSharingFrame(data values.Octets, &typeValue i32) Result<ProtoReader, values.Fault> {
+    const got = NewProtoReader(data) else fault { return .Err(fault) }
+    const frame = got.Clone()
+    const got2 = frame.Message(2) else fault { return .Err(fault) }
+    const v1 = got2.Clone()
+    typeValue = values.IntOfU64(v1.Uint(1, 0)) if !v1.IsNull() else 0
+    return .Ok(v1)
+}
+
+struct quickShareWaiterData {
+    resume SourceFunc
+}
+
+struct QuickShareWaiter implements cells.Handle<QuickShareWaiter> {
+    cell cells.Cell<quickShareWaiterData>
+
+    fn Clone(self) QuickShareWaiter { QuickShareWaiter { cell = self.cell.Clone() } }
+
+    fn Same(self, other QuickShareWaiter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Resume(self) SourceFunc { cells.Read(self.cell, fn(data quickShareWaiterData) SourceFunc { data.resume.Clone() }) }
+
+    fn SetResume(self, value SourceFunc) void { self.cell.Edit(fn(&data quickShareWaiterData) void capture(value) { data.resume = value.Clone() }) }
+}
+
+fn NoQuickShareWaiter() QuickShareWaiter { QuickShareWaiter { cell = cells.NullCell<quickShareWaiterData>() } }
+
+fn quickShareWaiterFields() quickShareWaiterData {
+
+    quickShareWaiterData {
+        resume = NoSourceFunc()
+    }
+}
+
+fn freshQuickShareWaiter() QuickShareWaiter {
+
+    QuickShareWaiter { cell = cells.NewCell(quickShareWaiterFields()) }
+}
+
+fn NewQuickShareWaiter() QuickShareWaiter {
+    const made = freshQuickShareWaiter()
+    made
+}

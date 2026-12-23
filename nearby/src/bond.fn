@@ -1,0 +1,1034 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct clipBoxReceived {
+    text String
+    fromName String
+    stamp i64
+}
+
+struct bondSendData {
+    run fn(Device, Packet) void
+}
+
+struct BondSend implements cells.Handle<BondSend> {
+    cell cells.Cell<bondSendData>
+
+    fn Clone(self) BondSend { BondSend { cell = self.cell.Clone() } }
+
+    fn Same(self, other BondSend) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data bondSendData) void capture(d, p) { runBondSend(data.run, d, p) }) }
+}
+
+fn NoBondSend() BondSend { BondSend { cell = cells.NullCell<bondSendData>() } }
+
+fn NewBondSend($run fn(Device, Packet) void) BondSend { BondSend { cell = cells.NewCell<bondSendData>(bondSendData { run = run }) } }
+
+fn runBondSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+
+struct bondData {
+    sender BondSend
+    outgoing cells.Map<String, BondOutgoing>
+    incoming cells.Map<String, BondIncoming>
+    host ForeignHost
+}
+
+struct Bond implements cells.Handle<Bond> {
+    cell cells.Cell<bondData>
+
+    fn Clone(self) Bond { Bond { cell = self.cell.Clone() } }
+
+    fn Same(self, other Bond) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Sender(self) BondSend { cells.Read(self.cell, fn(data bondData) BondSend { data.sender.Clone() }) }
+
+    fn SetSender(self, value BondSend) void { self.cell.Edit(fn(&data bondData) void capture(value) { data.sender = value.Clone() }) }
+
+    fn Outgoing(self) cells.Map<String, BondOutgoing> { cells.Read(self.cell, fn(data bondData) cells.Map<String, BondOutgoing> { data.outgoing.Clone() }) }
+
+    fn SetOutgoing(self, value cells.Map<String, BondOutgoing>) void { self.cell.Edit(fn(&data bondData) void capture(value) { data.outgoing = value.Clone() }) }
+
+    fn Incoming(self) cells.Map<String, BondIncoming> { cells.Read(self.cell, fn(data bondData) cells.Map<String, BondIncoming> { data.incoming.Clone() }) }
+
+    fn SetIncoming(self, value cells.Map<String, BondIncoming>) void { self.cell.Edit(fn(&data bondData) void capture(value) { data.incoming = value.Clone() }) }
+
+    fn Host(self) ForeignHost { cells.Read(self.cell, fn(data bondData) ForeignHost { data.host.Clone() }) }
+
+    fn SetHost(self, value ForeignHost) void { self.cell.Edit(fn(&data bondData) void capture(value) { data.host = value.Clone() }) }
+
+    fn Forget(self, d Device) void {
+        const sending = cells.Handles<BondOutgoing>()
+        sending.AddAll(self.Outgoing().Values())
+        for o in sending.Items() {
+            if o.Device().Same(d) {
+                o.Fail(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name()))
+            }
+        }
+        const receiving = cells.Handles<BondIncoming>()
+        receiving.AddAll(self.Incoming().Values())
+        for i in receiving.Items() {
+            if !i.Device().Same(d) continue
+            i.Abort(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name()))
+            discard self.Incoming().Unset(i.IdValue())
+        }
+    }
+
+    fn SendFiles(self, d Device, files cells.List<platform.File>, cancellable streams.Cancellable, progress SendProgress) Result<bool, values.Fault> {
+        const names = jsondoc.NewArray()
+        const sizes = jsondoc.NewArray()
+        const infos = cells.NewList<platform.FileInfo>(fn(value platform.FileInfo) platform.FileInfo { value.Clone() }, fn(left platform.FileInfo, right platform.FileInfo) bool { false })
+        var total i64 = 0
+        for f in files.Items() {
+            const got = platform.QueryInfo(f, true) else fault { return .Err(fault) }
+            const info = got.Clone()
+            if info.GetFileType() != platform.FileKind.Regular {
+                return .Err(values.NewFault("GLib.IOError.NOT_REGULAR_FILE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not a file"), info.GetDisplayName())))
+            }
+            names.AddStringElement(info.GetDisplayName())
+            sizes.AddIntElement(info.GetSize())
+            total += info.GetSize()
+            infos.Add(info.Clone())
+        }
+        const o = NewBondOutgoing(d)
+        self.Outgoing().Set(o.IdValue(), o.Clone())
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                const offer = NewPacket(BondOffer(), jsondoc.NoObject()).SetString("id", o.IdValue())
+                offer.Body().SetArrayMember("names", names)
+                offer.Body().SetArrayMember("sizes", sizes)
+                self.Sender().Call(d, offer)
+                if !o.WaitAnswer(cancellable) {
+                    failure = .Some(values.NewFault("GLib.IOError.PERMISSION_DENIED", o.Error() if o.Error() != "" else i18n.Fill1(i18n.TrIn("singularity-nearby", "%s declined"), d.Name())))
+                    break
+                }
+                var sent i64 = 0
+                const buf = values.NewOctets(BondChunk())
+                for i in range(0, files.Size(), 1) {
+                    const got = streams.OpenFile(cells.OrEmpty(files.At(i).GetPath())) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    const input = got.Clone()
+                    const size = infos.At(i).GetSize()
+                    var offset i64 = 0
+                    while offset < size {
+                        while sent - o.Acked() > BondWindow() {
+                            if !o.WaitAck(cancellable) {
+                                failure = .Some(values.NewFault("GLib.IOError.CANCELLED", o.Error() if o.Error() != "" else i18n.TrIn("singularity-nearby", "The transfer stopped")))
+                                break
+                            }
+                        }
+                        if !failure.IsNone() break
+                        var got2 u64 = 0
+                        var count i64 = 0
+                        const got3 = input.ReadAll(buf.Slice(0, values.IntOfI64(values.MinLong(i64.From(BondChunk()), size - offset))), &count, cancellable) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                        got2 = values.UlongOfI64(count)
+                        if got2 == 0 {
+                            failure = .Some(values.NewFault("GLib.IOError.PARTIAL_INPUT", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s became shorter while sending"), infos.At(i).GetDisplayName())))
+                            break
+                        }
+                        if o.Failed() {
+                            failure = .Some(values.NewFault("GLib.IOError.CANCELLED", o.Error()))
+                            break
+                        }
+                        self.Sender().Call(d, NewPacket(BondData(), jsondoc.NoObject()).SetString("id", o.IdValue()).SetInt("index", i64.From(i)).SetInt("offset", offset).SetString("data", values.EncodeBase64(buf.Slice(0, values.IntOfU64(got2)))))
+                        offset += values.LongOfU64(got2)
+                        sent += values.LongOfU64(got2)
+                        progress.Call(sent, total)
+                    }
+                    if !failure.IsNone() break
+                }
+                if !failure.IsNone() break
+                self.Sender().Call(d, NewPacket(BondEnd(), jsondoc.NoObject()).SetString("id", o.IdValue()).SetBool("ok", true))
+                while o.Acked() < total && !o.Failed() {
+                    if !o.WaitAck(cancellable) break
+                }
+                if o.Failed() {
+                    failure = .Some(values.NewFault("GLib.IOError.FAILED", o.Error()))
+                    break
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    if !o.Failed() {
+                        self.Sender().Call(d, NewPacket(BondEnd(), jsondoc.NoObject()).SetString("id", o.IdValue()).SetBool("ok", false).SetString("detail", e.Message))
+                    }
+                    left = .Some(e.Clone())
+                    break
+                }
+                None: {}
+            }
+            break
+        }
+        discard self.Outgoing().Unset(o.IdValue())
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        const id = p.GetString("id", .Some(""))
+        if cells.IsText(id, "") return
+        const subject = p.PacketType()
+        if subject == BondOffer() {
+            self.ReceiveOffer(d, cells.OrEmpty(id), p)
+        }
+        if subject == BondAnswer() {
+            const o = values.ValueOr<BondOutgoing>(self.Outgoing().Get(cells.OrEmpty(id)), NoBondOutgoing())
+            if !o.IsNull() && o.Device().Same(d) {
+                o.Answered(p.GetBool("accept", false), cells.OrEmpty(p.GetString("detail", .Some(""))))
+            }
+        }
+        if subject == BondAck() {
+            const o = values.ValueOr<BondOutgoing>(self.Outgoing().Get(cells.OrEmpty(id)), NoBondOutgoing())
+            if !o.IsNull() && o.Device().Same(d) {
+                o.Ack(p.GetInt("received", 0), p.GetBool("ok", true), cells.OrEmpty(p.GetString("detail", .Some(""))))
+            }
+        }
+        if subject == BondData() {
+            const i = values.ValueOr<BondIncoming>(self.Incoming().Get(cells.OrEmpty(id)), NoBondIncoming())
+            if !i.IsNull() && i.Device().Same(d) {
+                self.ReceiveData(i, p)
+            }
+        }
+        if subject == BondEnd() {
+            while true {
+                const i = values.ValueOr<BondIncoming>(self.Incoming().Get(cells.OrEmpty(id)), NoBondIncoming())
+                if !i.IsNull() && i.Device().Same(d) {
+                    if !p.GetBool("ok", false) {
+                        i.Abort(cells.OrEmpty(p.GetString("detail", .Some(i18n.TrIn("singularity-nearby", "The sender stopped")))))
+                        discard self.Incoming().Unset(cells.OrEmpty(id))
+                    } else {
+                        i.SetEnded(true)
+                        self.FinishIfDone(i)
+                    }
+                    break
+                }
+                const o = values.ValueOr<BondOutgoing>(self.Outgoing().Get(cells.OrEmpty(id)), NoBondOutgoing())
+                if !o.IsNull() && o.Device().Same(d) && !p.GetBool("ok", false) {
+                    o.Fail(cells.OrEmpty(p.GetString("detail", .Some(i18n.TrIn("singularity-nearby", "The transfer stopped")))))
+                }
+                break
+            }
+        }
+    }
+
+    fn ReceiveOffer(self, d Device, id String, p Packet) void {
+        const names = p.GetArray("names")
+        const sizes = p.GetArray("sizes")
+        if names.IsNull() || sizes.IsNull() || names.GetLength() == 0 || names.GetLength() != sizes.GetLength() || self.Incoming().Has(id) {
+            self.Sender().Call(d, NewPacket(BondAnswer(), jsondoc.NoObject()).SetString("id", id).SetBool("accept", false))
+            return
+        }
+        const offer = NewIncomingOffer("bond", d.Name())
+        offer.SetDeviceType(d.DeviceType())
+        offer.SetPeerId(d.IdValue())
+        var n u32 = 0
+        while n < names.GetLength() {
+            discard offer.AddFile(names.GetStringElement(n), sizes.GetIntElement(n))
+            n = values.AddU32(n, 1)
+        }
+        const i = NewBondIncoming(d, id, offer)
+        self.Incoming().Set(strings.Copy(id), i.Clone())
+        const offer2 = offer.Clone()
+        const guard = sit.AddTimeoutSeconds(0, values.UintOfI32(BondAnswerSeconds()), fn() bool capture($offer2) {
+            offer2.Decide(false)
+            return false
+        })
+        if !d.Record().IsNull() && d.Record().AlwaysAllowFiles() {
+            offer.Decide(true)
+        } else {
+            self.Host().Offer(offer)
+        }
+        const offer3 = offer.Clone()
+        const owner = self.Clone()
+        const id2 = strings.Copy(id)
+        const d2 = d.Clone()
+        fibers.Start(fn() void capture($offer3, guard, $owner, $id2, $d2) {
+            const outcome = offer3.Wait()
+            const ok = outcome
+            if offer3.Decision() != Decision.Undecided {
+                discard sit.RemoveSource(guard)
+            }
+            if !owner.Incoming().Has(id2) return
+            owner.Sender().Call(d2, NewPacket(BondAnswer(), jsondoc.NoObject()).SetString("id", id2).SetBool("accept", ok))
+            if !ok {
+                discard owner.Incoming().Unset(id2)
+            }
+        })
+    }
+
+    fn ReceiveData(self, i BondIncoming, p Packet) void {
+        if i.Offer().Decision() != Decision.Accepted return
+        const index = values.IntOfI64(p.GetInt("index", -1))
+        if index < 0 || index >= i.Offer().Files().Size() || index < i.Index() {
+            self.FailIncoming(i, i18n.TrIn("singularity-nearby", "Data out of order"))
+            return
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            while index > i.Index() {
+                const done = i.CloseCurrent(self.Host()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            if !failure.IsNone() break
+            const file = i.Offer().Files().At(index)
+            if p.GetInt("offset", -1) != i.Written() {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", i18n.TrIn("singularity-nearby", "Data out of order")))
+                break
+            }
+            const chunk = values.DecodeBase64(cells.OrEmpty(p.GetString("data", .Some(""))))
+            if i.Written() + i64.From(chunk.Size()) > file.Size() {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is larger than announced"), file.Filename())))
+                break
+            }
+            const done = i.Write(chunk) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            i.SetReceived(i.Received() + i64.From(chunk.Size()))
+            self.Host().OfferProgress(i.Offer(), file, i.Written())
+            if i.Received() - i.Acked() >= i64.From(BondChunk() * 4) {
+                i.SetAcked(i.Received())
+                self.Sender().Call(i.Device(), NewPacket(BondAck(), jsondoc.NoObject()).SetString("id", i.IdValue()).SetInt("received", i.Received()))
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.FailIncoming(i, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn FailIncoming(self, i BondIncoming, message String) void {
+        self.Sender().Call(i.Device(), NewPacket(BondAck(), jsondoc.NoObject()).SetString("id", i.IdValue()).SetInt("received", i.Received()).SetBool("ok", false).SetString("detail", message))
+        i.Abort(message)
+        discard self.Incoming().Unset(i.IdValue())
+        for f in i.Offer().Files().Items() {
+            if !f.Complete() && !f.Failed() {
+                f.SetFailed(true)
+                self.Host().OfferFileDone(i.Offer(), f, false, message)
+            }
+        }
+    }
+
+    fn FinishIfDone(self, i BondIncoming) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            while i.Index() < i.Offer().Files().Size() {
+                const done = i.CloseCurrent(self.Host()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            if !failure.IsNone() break
+            break
+        }
+        match failure {
+            Some(e): {
+                self.FailIncoming(i, e.Message)
+                return
+            }
+            None: {}
+        }
+        self.Sender().Call(i.Device(), NewPacket(BondAck(), jsondoc.NoObject()).SetString("id", i.IdValue()).SetInt("received", i.Received()))
+        discard self.Incoming().Unset(i.IdValue())
+    }
+}
+
+fn NoBond() Bond { Bond { cell = cells.NullCell<bondData>() } }
+
+fn bondFields() bondData {
+
+    bondData {
+        sender = NoBondSend()
+        outgoing = cells.TextMap<BondOutgoing>(fn(value BondOutgoing) BondOutgoing { value.Clone() })
+        incoming = cells.TextMap<BondIncoming>(fn(value BondIncoming) BondIncoming { value.Clone() })
+        host = NoForeignHost()
+    }
+}
+
+fn freshBond() Bond {
+
+    Bond { cell = cells.NewCell(bondFields()) }
+}
+
+fn NewBond(host ForeignHost, sender BondSend) Bond {
+    const made = freshBond()
+    made.SetHost(host.Clone())
+    made.SetSender(sender.Clone())
+    made
+}
+
+fn BondPrefix() String { "sinty.bond." }
+
+fn BondRoom() String { "sinty.bond.room" }
+
+fn BondClipkey() String { "sinty.bond.clipkey" }
+
+fn BondOffer() String { "sinty.bond.offer" }
+
+fn BondAnswer() String { "sinty.bond.answer" }
+
+fn BondData() String { "sinty.bond.data" }
+
+fn BondAck() String { "sinty.bond.ack" }
+
+fn BondEnd() String { "sinty.bond.end" }
+
+fn BondRoomLabel() String { "sinty-bond" }
+
+@threadlocal
+var bondCapabilitiesKept cells.List<String> = cells.TextsOf([BondRoom(), BondClipkey(), BondOffer(), BondAnswer(), BondData(), BondAck(), BondEnd()])
+
+fn BondCapabilities() cells.List<String> { bondCapabilitiesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn BondChunk() i32 { 256 * 1024 }
+
+fn BondWindow() i64 { i64.From(2 * 1024 * 1024) }
+
+fn BondAnswerSeconds() i32 { 600 }
+
+fn BondSupportedBy(capabilities cells.List<String>) bool {
+    return capabilities.Contains(BondOffer()) && capabilities.Contains(BondData())
+}
+
+struct bondOutgoingData {
+    id String
+    device Device
+    answerKnown bool
+    accepted bool
+    failed bool
+    error String
+    acked i64
+    waiter SourceFunc
+}
+
+struct BondOutgoing implements cells.Handle<BondOutgoing> {
+    cell cells.Cell<bondOutgoingData>
+
+    fn Clone(self) BondOutgoing { BondOutgoing { cell = self.cell.Clone() } }
+
+    fn Same(self, other BondOutgoing) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data bondOutgoingData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Device(self) Device { cells.Read(self.cell, fn(data bondOutgoingData) Device { data.device.Clone() }) }
+
+    fn SetDevice(self, value Device) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.device = value.Clone() }) }
+
+    fn AnswerKnown(self) bool { cells.Read(self.cell, fn(data bondOutgoingData) bool { data.answerKnown }) }
+
+    fn SetAnswerKnown(self, value bool) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.answerKnown = value }) }
+
+    fn Accepted(self) bool { cells.Read(self.cell, fn(data bondOutgoingData) bool { data.accepted }) }
+
+    fn SetAccepted(self, value bool) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.accepted = value }) }
+
+    fn Failed(self) bool { cells.Read(self.cell, fn(data bondOutgoingData) bool { data.failed }) }
+
+    fn SetFailed(self, value bool) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.failed = value }) }
+
+    fn Error(self) String { cells.Read(self.cell, fn(data bondOutgoingData) String { strings.Copy(data.error) }) }
+
+    fn SetError(self, value String) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.error = strings.Copy(value) }) }
+
+    fn Acked(self) i64 { cells.Read(self.cell, fn(data bondOutgoingData) i64 { data.acked }) }
+
+    fn SetAcked(self, value i64) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.acked = value }) }
+
+    fn Waiter(self) SourceFunc { cells.Read(self.cell, fn(data bondOutgoingData) SourceFunc { data.waiter.Clone() }) }
+
+    fn SetWaiter(self, value SourceFunc) void { self.cell.Edit(fn(&data bondOutgoingData) void capture(value) { data.waiter = value.Clone() }) }
+
+    fn Wake(self) void {
+        if self.Waiter().IsNull() return
+        const cb = self.Waiter()
+        self.SetWaiter(NoSourceFunc())
+        const hook = cb.Clone()
+        discard sit.AddIdle(200, fn() bool capture($hook) { hook.Call() })
+    }
+
+    fn Answered(self, ok bool, detail String) void {
+        self.SetAnswerKnown(true)
+        self.SetAccepted(ok)
+        if !ok {
+            self.SetError(strings.Copy(detail))
+        }
+        self.Wake()
+    }
+
+    fn Ack(self, received i64, ok bool, detail String) void {
+        if received > self.Acked() {
+            self.SetAcked(received)
+        }
+        if !ok {
+            self.Fail(detail)
+        }
+        self.Wake()
+    }
+
+    fn Fail(self, message String) void {
+        self.SetFailed(true)
+        self.SetError(strings.Copy(message))
+        self.SetAnswerKnown(true)
+        self.Wake()
+    }
+
+    fn WaitAnswer(self, cancellable streams.Cancellable) bool {
+        var handler u64 = 0
+        if !cancellable.IsNull() {
+            const owner = self.Clone()
+            handler = cancellable.OnCancelled(fn() void capture($owner) {
+                owner.Fail(i18n.TrIn("singularity-nearby", "Cancelled"))
+            })
+        }
+        while !self.AnswerKnown() {
+            const waiting = fibers.Current()
+            const resume = NewSourceFunc(fn() bool capture($waiting) {
+                waiting.Resume()
+                false
+            })
+            self.SetWaiter(resume.Clone())
+            fibers.Pause()
+        }
+        if !cancellable.IsNull() {
+            cancellable.Disconnect(handler)
+        }
+        return self.Accepted() && !self.Failed()
+    }
+
+    fn WaitAck(self, cancellable streams.Cancellable) bool {
+        if self.Failed() return false
+        var handler u64 = 0
+        if !cancellable.IsNull() {
+            const owner = self.Clone()
+            handler = cancellable.OnCancelled(fn() void capture($owner) {
+                owner.Fail(i18n.TrIn("singularity-nearby", "Cancelled"))
+            })
+        }
+        const owner = self.Clone()
+        const guard = sit.AddTimeoutSeconds(0, 120, fn() bool capture($owner) {
+            owner.Fail(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s stopped answering"), owner.Device().Name()))
+            return false
+        })
+        const waiting = fibers.Current()
+        const resume = NewSourceFunc(fn() bool capture($waiting) {
+            waiting.Resume()
+            false
+        })
+        self.SetWaiter(resume.Clone())
+        fibers.Pause()
+        if !self.Failed() {
+            discard sit.RemoveSource(guard)
+        }
+        if !cancellable.IsNull() {
+            cancellable.Disconnect(handler)
+        }
+        return !self.Failed()
+    }
+}
+
+fn NoBondOutgoing() BondOutgoing { BondOutgoing { cell = cells.NullCell<bondOutgoingData>() } }
+
+fn bondOutgoingFields() bondOutgoingData {
+
+    bondOutgoingData {
+        id = values.NewUuid()
+        device = NoDevice()
+        answerKnown = false
+        accepted = false
+        failed = false
+        error = ""
+        acked = 0
+        waiter = NoSourceFunc()
+    }
+}
+
+fn freshBondOutgoing() BondOutgoing {
+
+    BondOutgoing { cell = cells.NewCell(bondOutgoingFields()) }
+}
+
+fn NewBondOutgoing(device Device) BondOutgoing {
+    const made = freshBondOutgoing()
+    made.SetDevice(device.Clone())
+    made
+}
+
+struct bondIncomingData {
+    device Device
+    id String
+    offer IncomingOffer
+    index i32
+    written i64
+    received i64
+    acked i64
+    ended bool
+    stream streams.OutputStream
+}
+
+struct BondIncoming implements cells.Handle<BondIncoming> {
+    cell cells.Cell<bondIncomingData>
+
+    fn Clone(self) BondIncoming { BondIncoming { cell = self.cell.Clone() } }
+
+    fn Same(self, other BondIncoming) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Device(self) Device { cells.Read(self.cell, fn(data bondIncomingData) Device { data.device.Clone() }) }
+
+    fn SetDevice(self, value Device) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.device = value.Clone() }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data bondIncomingData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Offer(self) IncomingOffer { cells.Read(self.cell, fn(data bondIncomingData) IncomingOffer { data.offer.Clone() }) }
+
+    fn SetOffer(self, value IncomingOffer) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.offer = value.Clone() }) }
+
+    fn Index(self) i32 { cells.Read(self.cell, fn(data bondIncomingData) i32 { data.index }) }
+
+    fn SetIndex(self, value i32) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.index = value }) }
+
+    fn Written(self) i64 { cells.Read(self.cell, fn(data bondIncomingData) i64 { data.written }) }
+
+    fn SetWritten(self, value i64) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.written = value }) }
+
+    fn Received(self) i64 { cells.Read(self.cell, fn(data bondIncomingData) i64 { data.received }) }
+
+    fn SetReceived(self, value i64) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.received = value }) }
+
+    fn Acked(self) i64 { cells.Read(self.cell, fn(data bondIncomingData) i64 { data.acked }) }
+
+    fn SetAcked(self, value i64) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.acked = value }) }
+
+    fn Ended(self) bool { cells.Read(self.cell, fn(data bondIncomingData) bool { data.ended }) }
+
+    fn SetEnded(self, value bool) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.ended = value }) }
+
+    fn Stream(self) streams.OutputStream { cells.Read(self.cell, fn(data bondIncomingData) streams.OutputStream { data.stream.Clone() }) }
+
+    fn SetStream(self, value streams.OutputStream) void { self.cell.Edit(fn(&data bondIncomingData) void capture(value) { data.stream = value.Clone() }) }
+
+    fn Write(self, data values.Octets) Result<bool, values.Fault> {
+        const file = self.Offer().Files().At(self.Index())
+        if self.Stream().IsNull() {
+            const got = ReplacePrivately(file.Staging()) else fault { return .Err(fault) }
+            self.SetStream(got.Clone())
+        }
+        var n u64 = 0
+        var count i64 = 0
+        const got = self.Stream().WriteAll(data, &count, streams.NoCancellable()) else fault { return .Err(fault) }
+        n = values.UlongOfI64(count)
+        self.SetWritten(self.Written() + values.LongOfU64(n))
+        .Ok(true)
+    }
+
+    fn CloseCurrent(self, host ForeignHost) Result<bool, values.Fault> {
+        const file = self.Offer().Files().At(self.Index())
+        if self.Stream().IsNull() {
+            const got = ReplacePrivately(file.Staging()) else fault { return .Err(fault) }
+            self.SetStream(got.Clone())
+        }
+        const got = self.Stream().Close(streams.NoCancellable()) else fault { return .Err(fault) }
+        self.SetStream(streams.NoOutputStream())
+        if self.Written() != file.Size() {
+            file.SetFailed(true)
+            discard values.RemoveFile(file.Staging())
+            return .Err(values.NewFault("GLib.IOError.PARTIAL_INPUT", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s arrived incomplete"), file.Filename())))
+        }
+        file.SetComplete(true)
+        host.OfferFileDone(self.Offer(), file, true, "")
+        self.SetIndex(self.Index() + 1)
+        self.SetWritten(0)
+        .Ok(true)
+    }
+
+    fn Abort(self, message String) void {
+        if !self.Stream().IsNull() {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = self.Stream().Close(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                break
+            }
+        }
+        self.SetStream(streams.NoOutputStream())
+        for f in self.Offer().Files().Items() {
+            if !f.Complete() {
+                discard values.RemoveFile(f.Staging())
+            }
+        }
+        self.Offer().Cancel()
+    }
+}
+
+fn NoBondIncoming() BondIncoming { BondIncoming { cell = cells.NullCell<bondIncomingData>() } }
+
+fn bondIncomingFields() bondIncomingData {
+
+    bondIncomingData {
+        device = NoDevice()
+        id = ""
+        offer = NoIncomingOffer()
+        index = 0
+        written = 0
+        received = 0
+        acked = 0
+        ended = false
+        stream = streams.NoOutputStream()
+    }
+}
+
+fn freshBondIncoming() BondIncoming {
+
+    BondIncoming { cell = cells.NewCell(bondIncomingFields()) }
+}
+
+fn NewBondIncoming(device Device, id String, offer IncomingOffer) BondIncoming {
+    const made = freshBondIncoming()
+    made.SetDevice(device.Clone())
+    made.SetIdValue(strings.Copy(id))
+    made.SetOffer(offer.Clone())
+    made
+}
+
+struct clipBoxData {
+    session appcore.HttpSession
+    ws websocket.Connection
+    cancel streams.Cancellable
+    retrySource u32
+    retry i32
+    stopped bool
+    newest i64
+    baseUrl String
+    key values.Octets
+    deviceId String
+    box String
+    receivedEvent cells.Signal<clipBoxReceived>
+    noticeEvent cells.Signal<String>
+}
+
+struct ClipBox implements cells.Handle<ClipBox> {
+    cell cells.Cell<clipBoxData>
+
+    fn Clone(self) ClipBox { ClipBox { cell = self.cell.Clone() } }
+
+    fn Same(self, other ClipBox) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data clipBoxData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Ws(self) websocket.Connection { cells.Read(self.cell, fn(data clipBoxData) websocket.Connection { data.ws.Clone() }) }
+
+    fn SetWs(self, value websocket.Connection) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.ws = value.Clone() }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data clipBoxData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn RetrySource(self) u32 { cells.Read(self.cell, fn(data clipBoxData) u32 { data.retrySource }) }
+
+    fn SetRetrySource(self, value u32) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.retrySource = value }) }
+
+    fn Retry(self) i32 { cells.Read(self.cell, fn(data clipBoxData) i32 { data.retry }) }
+
+    fn SetRetry(self, value i32) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.retry = value }) }
+
+    fn Stopped(self) bool { cells.Read(self.cell, fn(data clipBoxData) bool { data.stopped }) }
+
+    fn SetStopped(self, value bool) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.stopped = value }) }
+
+    fn Newest(self) i64 { cells.Read(self.cell, fn(data clipBoxData) i64 { data.newest }) }
+
+    fn SetNewest(self, value i64) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.newest = value }) }
+
+    fn BaseUrl(self) String { cells.Read(self.cell, fn(data clipBoxData) String { strings.Copy(data.baseUrl) }) }
+
+    fn SetBaseUrl(self, value String) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.baseUrl = strings.Copy(value) }) }
+
+    fn Key(self) values.Octets { cells.Read(self.cell, fn(data clipBoxData) values.Octets { data.key.Clone() }) }
+
+    fn SetKey(self, value values.Octets) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.key = value.Clone() }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data clipBoxData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn Box(self) String { cells.Read(self.cell, fn(data clipBoxData) String { strings.Copy(data.box) }) }
+
+    fn SetBox(self, value String) void { self.cell.Edit(fn(&data clipBoxData) void capture(value) { data.box = strings.Copy(value) }) }
+
+    fn OnReceived(self, $handler fn(String, String, i64) void) u64 { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<clipBoxReceived> { data.receivedEvent.Clone() }).Connect(fn(value clipBoxReceived) void capture($handler) { handler(value.text, value.fromName, value.stamp) }) }
+
+    fn EmitReceived(self, text String, fromName String, stamp i64) void { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<clipBoxReceived> { data.receivedEvent.Clone() }).Emit(clipBoxReceived { text = strings.Copy(text) fromName = strings.Copy(fromName) stamp = stamp }) }
+
+    fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<clipBoxReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data clipBoxData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data clipBoxData) cells.Signal<clipBoxReceived> { data.receivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data clipBoxData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Connected(self) bool {
+        return !self.Ws().IsNull() && self.Ws().State() == websocket.State.Open
+    }
+
+    fn Start(self) void {
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            owner.ConnectWs()
+        })
+    }
+
+    fn Stop(self) void {
+        self.SetStopped(true)
+        self.Cancel().Cancel()
+        if self.RetrySource() != 0 {
+            discard sit.RemoveSource(self.RetrySource())
+        }
+        self.SetRetrySource(0)
+        if !self.Ws().IsNull() && self.Ws().State() == websocket.State.Open {
+            self.Ws().Close(1000, "")
+        }
+        self.SetWs(websocket.NoConnection())
+    }
+
+    fn ConnectWs(self) void {
+        if self.Stopped() return
+        const root = cells.Substring(self.BaseUrl(), 0, cells.Length(self.BaseUrl()) - 1) if strings.EndsWith(self.BaseUrl(), "/") else self.BaseUrl()
+        const msg = appcore.NewHttpMessage("GET", root + "/v1/box/" + self.Box())
+        if msg.IsNull() return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ConnectWebSocket(msg, self.Cancel()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            self.SetWs(got.Clone())
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: clipboard box unreachable: " + e.Message)
+                self.ScheduleRetry()
+                return
+            }
+            None: {}
+        }
+        self.SetRetry(5)
+        self.Ws().SetKeepaliveInterval(30)
+        self.Ws().SetMaxIncomingPayloadSize(values.UlongOfI32(256 * 1024))
+        const owner = self.Clone()
+        discard self.Ws().OnMessage(fn(value1 websocket.DataType, value2 values.Octets) void capture($owner) { discard owner.OnMessage(value1, value2) })
+        const owner2 = self.Clone()
+        discard self.Ws().OnClosed(fn() void capture($owner2) {
+            owner2.SetWs(websocket.NoConnection())
+            owner2.ScheduleRetry()
+        })
+    }
+
+    fn ScheduleRetry(self) void {
+        if self.Stopped() || self.RetrySource() != 0 return
+        const owner2 = self.Clone()
+        self.SetRetrySource(sit.AddTimeoutSeconds(0, values.UintOfI32(self.Retry()), fn() bool capture($owner2) {
+            owner2.SetRetrySource(0)
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.ConnectWs()
+            })
+            return false
+        }))
+        self.SetRetry(numeric.MinInt(values.MulI32(self.Retry(), 2), ClipBoxRetryMax()))
+    }
+
+    fn Publish(self, text String, fromName String, minutes i32) bool {
+        if !self.Connected() || text == "" || cells.Length(text) > ClipBoxMaxText() return false
+        const o = jsondoc.NewObject()
+        o.SetStringMember("text", text)
+        o.SetStringMember("from", self.DeviceId())
+        o.SetStringMember("name", fromName)
+        const now = values.RealMicros() / 1000
+        o.SetIntMember("stamp", now)
+        o.SetIntMember("expires", now + i64.From(minutes) * 60000)
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(o)
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = CryptoGcmSeal(self.Key(), values.OctetsOfText(gen.ToData()), values.OctetsOfText(self.Box())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sealedData = got.Clone()
+            const frame = values.NewOctets(0)
+            const ttl = values.MulU32(values.UintOfI32(minutes), 60)
+            frame.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU32(ttl >> 24)), i32.From(values.ByteOfU32(ttl >> 16)), i32.From(values.ByteOfU32(ttl >> 8)), i32.From(values.ByteOfU32(ttl))]))
+            frame.AddAll(sealedData)
+            self.Ws().SendBinary(frame)
+            self.SetNewest(values.MaxLong(self.Newest(), now))
+            return true
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot seal the clipboard: " + e.Message)
+                return false
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn OnMessage(self, typeValue i32, data values.Octets) void {
+        if !typeValue.Same(websocket.DataType.Binary) return
+        const d = data.Clone()
+        if d.Size() < 8 + 28 return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = CryptoGcmOpen(self.Key(), d.Slice(8, d.Size()), values.OctetsOfText(self.Box())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const plain = got.Clone()
+            const parser = jsondoc.NewParser()
+            const p = plain.Clone()
+            const got2 = parser.LoadFromData(p.Text()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return
+            const o = root.GetObject()
+            if o.GetStringMemberWithDefault("from", "") == self.DeviceId() return
+            const stamp = o.GetIntMemberWithDefault("stamp", 0)
+            const now = values.RealMicros() / 1000
+            if o.GetIntMemberWithDefault("expires", 0) <= now || stamp <= self.Newest() return
+            const text = o.GetStringMemberWithDefault("text", "")
+            if text == "" return
+            self.SetNewest(stamp)
+            self.EmitReceived(text, o.GetStringMemberWithDefault("name", ""), stamp)
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: clipboard item rejected: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoClipBox() ClipBox { ClipBox { cell = cells.NullCell<clipBoxData>() } }
+
+fn clipBoxFields() clipBoxData {
+
+    clipBoxData {
+        session = appcore.NewHttpSession()
+        ws = websocket.NoConnection()
+        cancel = streams.NewCancellable()
+        retrySource = 0
+        retry = 5
+        stopped = false
+        newest = 0
+        baseUrl = ""
+        key = values.NoOctets()
+        deviceId = ""
+        box = ""
+        receivedEvent = cells.NewSignal<clipBoxReceived>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshClipBox() ClipBox {
+
+    ClipBox { cell = cells.NewCell(clipBoxFields()) }
+}
+
+fn NewClipBox(baseUrl String, key values.Octets, deviceId String) ClipBox {
+    const made = freshClipBox()
+    made.SetBaseUrl(strings.Copy(baseUrl))
+    made.SetKey(key.Clone())
+    made.SetDeviceId(strings.Copy(deviceId))
+    made.SetBox(platform.ComputeForOctets(platform.ChecksumType.Sha256, CryptoHmacSha256(made.Key(), values.OctetsOfText(ClipBoxLabel()))))
+    made
+}
+
+fn ClipBoxLabel() String { "sinty-clipboard-box" }
+
+fn ClipBoxMaxText() i32 { 64 * 1024 }
+
+fn ClipBoxRetryMax() i32 { 300 }
+
+fn ClipBoxDecodeKey(text String) values.Octets {
+    if text == "" return values.NoOctets()
+    const raw = values.DecodeBase64(text)
+    return raw.Copy() if raw.Size() == 32 else values.NoOctets()
+}

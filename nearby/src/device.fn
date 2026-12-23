@@ -1,0 +1,713 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.values
+import std.format
+import std.text as strings
+
+enum PairState {
+    None
+    Requested
+    Incoming
+    Paired
+}
+
+methods PairState {
+    fn Value(self) i32 {
+        match self {
+            None: 0
+            Requested: 1
+            Incoming: 2
+            Paired: 3
+        }
+    }
+
+    fn ToId(self) String {
+        match self {
+            Requested: {
+                return "requested"
+            }
+            Incoming: {
+                return "incoming"
+            }
+            Paired: {
+                return "paired"
+            }
+            _: {
+                return "none"
+            }
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn PairStateOf(value i32) PairState {
+    if value == 1 return PairState.Requested
+    if value == 2 return PairState.Incoming
+    if value == 3 return PairState.Paired
+    PairState.None
+}
+
+struct smsMessageData {
+    id i64
+    thread i64
+    body String
+    address String
+    date i64
+    kind i32
+    read bool
+}
+
+struct SmsMessage implements cells.Handle<SmsMessage> {
+    cell cells.Cell<smsMessageData>
+
+    fn Clone(self) SmsMessage { SmsMessage { cell = self.cell.Clone() } }
+
+    fn Same(self, other SmsMessage) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data smsMessageData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.id = value }) }
+
+    fn Thread(self) i64 { cells.Read(self.cell, fn(data smsMessageData) i64 { data.thread }) }
+
+    fn SetThread(self, value i64) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.thread = value }) }
+
+    fn Body(self) String { cells.Read(self.cell, fn(data smsMessageData) String { strings.Copy(data.body) }) }
+
+    fn SetBody(self, value String) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.body = strings.Copy(value) }) }
+
+    fn Address(self) String { cells.Read(self.cell, fn(data smsMessageData) String { strings.Copy(data.address) }) }
+
+    fn SetAddress(self, value String) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.address = strings.Copy(value) }) }
+
+    fn Date(self) i64 { cells.Read(self.cell, fn(data smsMessageData) i64 { data.date }) }
+
+    fn SetDate(self, value i64) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.date = value }) }
+
+    fn Kind(self) i32 { cells.Read(self.cell, fn(data smsMessageData) i32 { data.kind }) }
+
+    fn SetKind(self, value i32) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.kind = value }) }
+
+    fn Read(self) bool { cells.Read(self.cell, fn(data smsMessageData) bool { data.read }) }
+
+    fn SetRead(self, value bool) void { self.cell.Edit(fn(&data smsMessageData) void capture(value) { data.read = value }) }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("id", self.IdValue())
+        d.Set("thread", self.Thread())
+        d.Set("body", self.Body())
+        d.Set("address", self.Address())
+        d.Set("date", self.Date())
+        d.Set("outgoing", self.Kind() == 2)
+        d.Set("read", self.Read())
+        return d
+    }
+}
+
+fn NoSmsMessage() SmsMessage { SmsMessage { cell = cells.NullCell<smsMessageData>() } }
+
+fn smsMessageFields() smsMessageData {
+
+    smsMessageData {
+        id = 0
+        thread = 0
+        body = ""
+        address = ""
+        date = 0
+        kind = 1
+        read = true
+    }
+}
+
+fn freshSmsMessage() SmsMessage {
+
+    SmsMessage { cell = cells.NewCell(smsMessageFields()) }
+}
+
+fn NewSmsMessage() SmsMessage {
+    const made = freshSmsMessage()
+    made
+}
+
+struct mediaPlayerData {
+    name String
+    title String
+    artist String
+    album String
+    playing bool
+    canPlay bool
+    canPause bool
+    canNext bool
+    canPrevious bool
+    length i64
+    position i64
+    volume i32
+}
+
+struct MediaPlayer implements cells.Handle<MediaPlayer> {
+    cell cells.Cell<mediaPlayerData>
+
+    fn Clone(self) MediaPlayer { MediaPlayer { cell = self.cell.Clone() } }
+
+    fn Same(self, other MediaPlayer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data mediaPlayerData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data mediaPlayerData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Artist(self) String { cells.Read(self.cell, fn(data mediaPlayerData) String { strings.Copy(data.artist) }) }
+
+    fn SetArtist(self, value String) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.artist = strings.Copy(value) }) }
+
+    fn Album(self) String { cells.Read(self.cell, fn(data mediaPlayerData) String { strings.Copy(data.album) }) }
+
+    fn SetAlbum(self, value String) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.album = strings.Copy(value) }) }
+
+    fn Playing(self) bool { cells.Read(self.cell, fn(data mediaPlayerData) bool { data.playing }) }
+
+    fn SetPlaying(self, value bool) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.playing = value }) }
+
+    fn CanPlay(self) bool { cells.Read(self.cell, fn(data mediaPlayerData) bool { data.canPlay }) }
+
+    fn SetCanPlay(self, value bool) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.canPlay = value }) }
+
+    fn CanPause(self) bool { cells.Read(self.cell, fn(data mediaPlayerData) bool { data.canPause }) }
+
+    fn SetCanPause(self, value bool) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.canPause = value }) }
+
+    fn CanNext(self) bool { cells.Read(self.cell, fn(data mediaPlayerData) bool { data.canNext }) }
+
+    fn SetCanNext(self, value bool) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.canNext = value }) }
+
+    fn CanPrevious(self) bool { cells.Read(self.cell, fn(data mediaPlayerData) bool { data.canPrevious }) }
+
+    fn SetCanPrevious(self, value bool) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.canPrevious = value }) }
+
+    fn Length(self) i64 { cells.Read(self.cell, fn(data mediaPlayerData) i64 { data.length }) }
+
+    fn SetLength(self, value i64) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.length = value }) }
+
+    fn Position(self) i64 { cells.Read(self.cell, fn(data mediaPlayerData) i64 { data.position }) }
+
+    fn SetPosition(self, value i64) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.position = value }) }
+
+    fn Volume(self) i32 { cells.Read(self.cell, fn(data mediaPlayerData) i32 { data.volume }) }
+
+    fn SetVolume(self, value i32) void { self.cell.Edit(fn(&data mediaPlayerData) void capture(value) { data.volume = value }) }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("name", self.Name())
+        d.Set("title", self.Title())
+        d.Set("artist", self.Artist())
+        d.Set("album", self.Album())
+        d.Set("playing", self.Playing())
+        d.Set("can-play", self.CanPlay())
+        d.Set("can-pause", self.CanPause())
+        d.Set("can-next", self.CanNext())
+        d.Set("can-previous", self.CanPrevious())
+        d.Set("length", self.Length())
+        d.Set("position", self.Position())
+        d.Set("volume", self.Volume())
+        return d
+    }
+}
+
+fn NoMediaPlayer() MediaPlayer { MediaPlayer { cell = cells.NullCell<mediaPlayerData>() } }
+
+fn mediaPlayerFields() mediaPlayerData {
+
+    mediaPlayerData {
+        name = ""
+        title = ""
+        artist = ""
+        album = ""
+        playing = false
+        canPlay = true
+        canPause = true
+        canNext = true
+        canPrevious = true
+        length = 0
+        position = 0
+        volume = 100
+    }
+}
+
+fn freshMediaPlayer() MediaPlayer {
+
+    MediaPlayer { cell = cells.NewCell(mediaPlayerFields()) }
+}
+
+fn NewMediaPlayer(name String) MediaPlayer {
+    const made = freshMediaPlayer()
+    made.SetName(strings.Copy(name))
+    made
+}
+
+struct phoneNotificationData {
+    key String
+    localId u32
+    appName String
+    title String
+    text String
+    replyId String
+    clearable bool
+    actions cells.List<String>
+    iconPath String
+    closing bool
+    time i64
+}
+
+struct PhoneNotification implements cells.Handle<PhoneNotification> {
+    cell cells.Cell<phoneNotificationData>
+
+    fn Clone(self) PhoneNotification { PhoneNotification { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhoneNotification) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Key(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.key) }) }
+
+    fn SetKey(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.key = strings.Copy(value) }) }
+
+    fn LocalId(self) u32 { cells.Read(self.cell, fn(data phoneNotificationData) u32 { data.localId }) }
+
+    fn SetLocalId(self, value u32) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.localId = value }) }
+
+    fn AppName(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.appName) }) }
+
+    fn SetAppName(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.appName = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Text(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.text) }) }
+
+    fn SetText(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.text = strings.Copy(value) }) }
+
+    fn ReplyId(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.replyId) }) }
+
+    fn SetReplyId(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.replyId = strings.Copy(value) }) }
+
+    fn Clearable(self) bool { cells.Read(self.cell, fn(data phoneNotificationData) bool { data.clearable }) }
+
+    fn SetClearable(self, value bool) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.clearable = value }) }
+
+    fn Actions(self) cells.List<String> { cells.Read(self.cell, fn(data phoneNotificationData) cells.List<String> { data.actions.Clone() }) }
+
+    fn SetActions(self, value cells.List<String>) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.actions = value.Clone() }) }
+
+    fn IconPath(self) String { cells.Read(self.cell, fn(data phoneNotificationData) String { strings.Copy(data.iconPath) }) }
+
+    fn SetIconPath(self, value String) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.iconPath = strings.Copy(value) }) }
+
+    fn Closing(self) bool { cells.Read(self.cell, fn(data phoneNotificationData) bool { data.closing }) }
+
+    fn SetClosing(self, value bool) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.closing = value }) }
+
+    fn Time(self) i64 { cells.Read(self.cell, fn(data phoneNotificationData) i64 { data.time }) }
+
+    fn SetTime(self, value i64) void { self.cell.Edit(fn(&data phoneNotificationData) void capture(value) { data.time = value }) }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("key", self.Key())
+        d.Set("app", self.AppName())
+        d.Set("title", self.Title())
+        d.Set("text", self.Text())
+        d.Set("icon", self.IconPath())
+        d.Set("can-reply", self.ReplyId() != "")
+        d.Set("clearable", self.Clearable())
+        d.Set("actions", self.Actions())
+        d.Set("time", self.Time())
+        return d
+    }
+}
+
+fn NoPhoneNotification() PhoneNotification { PhoneNotification { cell = cells.NullCell<phoneNotificationData>() } }
+
+fn phoneNotificationFields() phoneNotificationData {
+
+    phoneNotificationData {
+        key = ""
+        localId = 0
+        appName = ""
+        title = ""
+        text = ""
+        replyId = ""
+        clearable = true
+        actions = cells.Texts()
+        iconPath = ""
+        closing = false
+        time = 0
+    }
+}
+
+fn freshPhoneNotification() PhoneNotification {
+
+    PhoneNotification { cell = cells.NewCell(phoneNotificationFields()) }
+}
+
+fn NewPhoneNotification(key String) PhoneNotification {
+    const made = freshPhoneNotification()
+    made.SetKey(strings.Copy(key))
+    made
+}
+
+struct deviceData {
+    id String
+    name String
+    deviceType String
+    protocolVersion i32
+    incoming cells.List<String>
+    outgoing cells.List<String>
+    link Link
+    record DeviceRecord
+    pairState PairState
+    pairTimestamp i64
+    verification String
+    pairTimeout u32
+    pairNotification u32
+    battery i32
+    charging bool
+    inUse bool
+    activeAt i64
+    address String
+    ownerHash String
+    visibility String
+    contactName String
+    remoteClipboardTime i64
+    remoteCommands cells.List<String>
+    threads cells.Map<String, cells.List<SmsMessage>>
+    players cells.Map<String, MediaPlayer>
+    notifications cells.Map<String, PhoneNotification>
+}
+
+struct Device implements cells.Handle<Device> {
+    cell cells.Cell<deviceData>
+
+    fn Clone(self) Device { Device { cell = self.cell.Clone() } }
+
+    fn Same(self, other Device) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn ProtocolVersion(self) i32 { cells.Read(self.cell, fn(data deviceData) i32 { data.protocolVersion }) }
+
+    fn SetProtocolVersion(self, value i32) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.protocolVersion = value }) }
+
+    fn Incoming(self) cells.List<String> { cells.Read(self.cell, fn(data deviceData) cells.List<String> { data.incoming.Clone() }) }
+
+    fn SetIncoming(self, value cells.List<String>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.incoming = value.Clone() }) }
+
+    fn Outgoing(self) cells.List<String> { cells.Read(self.cell, fn(data deviceData) cells.List<String> { data.outgoing.Clone() }) }
+
+    fn SetOutgoing(self, value cells.List<String>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.outgoing = value.Clone() }) }
+
+    fn Link(self) Link { cells.Read(self.cell, fn(data deviceData) Link { data.link.Clone() }) }
+
+    fn SetLink(self, value Link) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.link = value.Clone() }) }
+
+    fn Record(self) DeviceRecord { cells.Read(self.cell, fn(data deviceData) DeviceRecord { data.record.Clone() }) }
+
+    fn SetRecord(self, value DeviceRecord) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.record = value.Clone() }) }
+
+    fn PairState(self) PairState { cells.Read(self.cell, fn(data deviceData) PairState { data.pairState }) }
+
+    fn SetPairState(self, value PairState) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.pairState = value }) }
+
+    fn PairTimestamp(self) i64 { cells.Read(self.cell, fn(data deviceData) i64 { data.pairTimestamp }) }
+
+    fn SetPairTimestamp(self, value i64) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.pairTimestamp = value }) }
+
+    fn Verification(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.verification) }) }
+
+    fn SetVerification(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.verification = strings.Copy(value) }) }
+
+    fn PairTimeout(self) u32 { cells.Read(self.cell, fn(data deviceData) u32 { data.pairTimeout }) }
+
+    fn SetPairTimeout(self, value u32) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.pairTimeout = value }) }
+
+    fn PairNotification(self) u32 { cells.Read(self.cell, fn(data deviceData) u32 { data.pairNotification }) }
+
+    fn SetPairNotification(self, value u32) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.pairNotification = value }) }
+
+    fn Battery(self) i32 { cells.Read(self.cell, fn(data deviceData) i32 { data.battery }) }
+
+    fn SetBattery(self, value i32) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.battery = value }) }
+
+    fn Charging(self) bool { cells.Read(self.cell, fn(data deviceData) bool { data.charging }) }
+
+    fn SetCharging(self, value bool) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.charging = value }) }
+
+    fn InUse(self) bool { cells.Read(self.cell, fn(data deviceData) bool { data.inUse }) }
+
+    fn SetInUse(self, value bool) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.inUse = value }) }
+
+    fn ActiveAt(self) i64 { cells.Read(self.cell, fn(data deviceData) i64 { data.activeAt }) }
+
+    fn SetActiveAt(self, value i64) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.activeAt = value }) }
+
+    fn Address(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.address) }) }
+
+    fn SetAddress(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.address = strings.Copy(value) }) }
+
+    fn OwnerHash(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.ownerHash) }) }
+
+    fn SetOwnerHash(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.ownerHash = strings.Copy(value) }) }
+
+    fn Visibility(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.visibility) }) }
+
+    fn SetVisibility(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.visibility = strings.Copy(value) }) }
+
+    fn ContactName(self) String { cells.Read(self.cell, fn(data deviceData) String { strings.Copy(data.contactName) }) }
+
+    fn SetContactName(self, value String) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.contactName = strings.Copy(value) }) }
+
+    fn RemoteClipboardTime(self) i64 { cells.Read(self.cell, fn(data deviceData) i64 { data.remoteClipboardTime }) }
+
+    fn SetRemoteClipboardTime(self, value i64) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.remoteClipboardTime = value }) }
+
+    fn RemoteCommands(self) cells.List<String> { cells.Read(self.cell, fn(data deviceData) cells.List<String> { data.remoteCommands.Clone() }) }
+
+    fn SetRemoteCommands(self, value cells.List<String>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.remoteCommands = value.Clone() }) }
+
+    fn Threads(self) cells.Map<String, cells.List<SmsMessage>> { cells.Read(self.cell, fn(data deviceData) cells.Map<String, cells.List<SmsMessage>> { data.threads.Clone() }) }
+
+    fn SetThreads(self, value cells.Map<String, cells.List<SmsMessage>>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.threads = value.Clone() }) }
+
+    fn Players(self) cells.Map<String, MediaPlayer> { cells.Read(self.cell, fn(data deviceData) cells.Map<String, MediaPlayer> { data.players.Clone() }) }
+
+    fn SetPlayers(self, value cells.Map<String, MediaPlayer>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.players = value.Clone() }) }
+
+    fn Notifications(self) cells.Map<String, PhoneNotification> { cells.Read(self.cell, fn(data deviceData) cells.Map<String, PhoneNotification> { data.notifications.Clone() }) }
+
+    fn SetNotifications(self, value cells.Map<String, PhoneNotification>) void { self.cell.Edit(fn(&data deviceData) void capture(value) { data.notifications = value.Clone() }) }
+
+    fn Reachable(self) bool {
+        return !self.Link().IsNull() && self.Link().Open()
+    }
+
+    fn Paired(self) bool {
+        return self.PairState() == PairState.Paired
+    }
+
+    fn CertificatePem(self) String {
+        if !self.Link().IsNull() return self.Link().PeerCertificatePem()
+        return self.Record().Certificate() if !self.Record().IsNull() else ""
+    }
+
+    fn IsComputer(self) bool {
+        return self.DeviceType() != "phone" && self.DeviceType() != "tablet"
+    }
+
+    fn Relayed(self) bool {
+        return !self.Link().IsNull() && self.Link().Relayed()
+    }
+
+    fn CanReceive(self) bool {
+        return self.Reachable() && (self.Paired() || self.Visibility() == VisibilityContacts() || self.Visibility() == VisibilityEveryone())
+    }
+
+    fn OptIn(self, plugin String) bool {
+        return plugin == "runcommand" || plugin == SintyAiPlugin() || self.IsComputer() && !DevicePeerPlugins().Contains(plugin)
+    }
+
+    fn PluginEnabled(self, plugin String, system SystemConfig) bool {
+        if !self.Paired() || self.Record().IsNull() return false
+        if plugin == "runcommand" return system.AllowRunCommands() && self.Record().EnabledPlugins().Contains(plugin)
+        if self.OptIn(plugin) return self.Record().EnabledPlugins().Contains(plugin)
+        return !self.Record().DisabledPlugins().Contains(plugin)
+    }
+
+    fn SetPlugin(self, plugin String, on bool) void {
+        if self.Record().IsNull() return
+        var disabled = cells.Texts()
+        for p in self.Record().DisabledPlugins().Items() {
+            if p != plugin {
+                disabled.Add(strings.Copy(p))
+            }
+        }
+        var enabled = cells.Texts()
+        for p2 in self.Record().EnabledPlugins().Items() {
+            if p2 != plugin {
+                enabled.Add(strings.Copy(p2))
+            }
+        }
+        if self.OptIn(plugin) {
+            if on {
+                enabled.Add(strings.Copy(plugin))
+            }
+        } else {
+            if !on {
+                disabled.Add(strings.Copy(plugin))
+            }
+        }
+        self.Record().SetDisabledPlugins(disabled.Clone())
+        self.Record().SetEnabledPlugins(enabled.Clone())
+    }
+
+    fn ApplyIdentity(self, identity Packet) void {
+        self.SetName(PacketFilterName(identity.GetString("deviceName", .Some(self.Name()))))
+        const t = identity.GetString("deviceType", .Some(self.DeviceType()))
+        self.SetDeviceType(cells.OrEmpty(.Some("phone") if cells.IsText(t, "smartphone") else cells.CopyOption(t)))
+        self.SetProtocolVersion(values.IntOfI64(identity.GetInt("protocolVersion", i64.From(self.ProtocolVersion()))))
+        self.SetIncoming(identity.GetStrv("incomingCapabilities"))
+        self.SetOutgoing(identity.GetStrv("outgoingCapabilities"))
+        const owner = identity.GetString("sintyOwner", .Some(""))
+        self.SetOwnerHash(cells.OrEmpty(cells.CopyOption(owner) if OwnerValidHash(cells.OrEmpty(owner)) else .Some("")))
+        self.SetVisibility(cells.OrEmpty(identity.GetString("sintyVisibility", .Some(""))))
+    }
+
+    fn Accepts(self, packetType String) bool {
+        return self.Incoming().Size() == 0 || self.Incoming().Contains(packetType)
+    }
+
+    fn StoreMessage(self, m SmsMessage) void {
+        var list = values.ValueOr<cells.List<SmsMessage>>(self.Threads().Get(format.I64(m.Thread())), cells.NullList<SmsMessage>())
+        if list.IsNull() {
+            list = cells.Handles<SmsMessage>()
+            self.Threads().Set(format.I64(m.Thread()), list.Clone())
+        }
+        for i in range(0, list.Size(), 1) {
+            if list.At(i).IdValue() == m.IdValue() {
+                list.Set(i, m.Clone())
+                return
+            }
+        }
+        list.Add(m.Clone())
+        list.Sort(fn(a SmsMessage, b SmsMessage) i32 {
+            -1 if a.Date() < b.Date() else (1 if a.Date() > b.Date() else 0)
+        })
+    }
+
+    fn ToDict(self, system SystemConfig) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("id", self.IdValue())
+        d.Set("name", self.ContactName() if self.ContactName() != "" && !self.Paired() else self.Name())
+        d.Set("type", self.DeviceType())
+        d.Set("relayed", self.Relayed())
+        d.Set("can-receive", self.CanReceive())
+        d.Set("protocol", "sinty" if self.Visibility() != "" else "kdeconnect")
+        d.Set("icon", DeviceIconFor(self.DeviceType()))
+        d.Set("reachable", self.Reachable())
+        d.Set("paired", self.Paired())
+        d.Set("pair-state", self.PairState().ToId())
+        d.Set("verification", self.Verification())
+        d.Set("battery", self.Battery())
+        d.Set("charging", self.Charging())
+        d.Set("in-use", self.InUse())
+        d.Set("active-at", self.ActiveAt())
+        d.Set("address", self.Address())
+        d.Set("always-allow-files", !self.Record().IsNull() && self.Record().AlwaysAllowFiles())
+        var enabled = cells.Texts()
+        for p in DevicePlugins().Items() {
+            if self.PluginEnabled(p, system) {
+                enabled.Add(strings.Copy(p))
+            }
+        }
+        d.Set("plugins", enabled.Clone())
+        d.Set("supports-sms", self.Incoming().Size() == 0 || self.Incoming().Contains(PacketSmsRequest()))
+        d.Set("supports-sinty-ai", SintyAiSupportedBy(self.Incoming()))
+        d.Set("supports-find", self.Incoming().Size() == 0 || self.Incoming().Contains(PacketFindmyphone()))
+        d.Set("supports-media", self.Players().Size() > 0)
+        d.Set("has-conversations", self.Threads().Size() > 0)
+        d.Set("notification-count", self.Notifications().Size())
+        return d
+    }
+}
+
+fn NoDevice() Device { Device { cell = cells.NullCell<deviceData>() } }
+
+fn deviceFields() deviceData {
+
+    deviceData {
+        id = ""
+        name = ""
+        deviceType = "phone"
+        protocolVersion = PacketProtocolVersion()
+        incoming = cells.Texts()
+        outgoing = cells.Texts()
+        link = NoLink()
+        record = NoDeviceRecord()
+        pairState = PairState.None
+        pairTimestamp = 0
+        verification = ""
+        pairTimeout = 0
+        pairNotification = 0
+        battery = -1
+        charging = false
+        inUse = false
+        activeAt = 0
+        address = ""
+        ownerHash = ""
+        visibility = ""
+        contactName = ""
+        remoteClipboardTime = 0
+        remoteCommands = cells.Texts()
+        threads = cells.TextMap<cells.List<SmsMessage>>(fn(value cells.List<SmsMessage>) cells.List<SmsMessage> { value.Clone() })
+        players = cells.TextMap<MediaPlayer>(fn(value MediaPlayer) MediaPlayer { value.Clone() })
+        notifications = cells.TextMap<PhoneNotification>(fn(value PhoneNotification) PhoneNotification { value.Clone() })
+    }
+}
+
+fn freshDevice() Device {
+
+    Device { cell = cells.NewCell(deviceFields()) }
+}
+
+fn NewDevice(id String) Device {
+    const made = freshDevice()
+    made.SetIdValue(strings.Copy(id))
+    made
+}
+
+@threadlocal
+var devicePluginsKept cells.List<String> = cells.TextsOf(["share", "clipboard", "notifications", "battery", "findmyphone", "sms", "mpris", "runcommand", "ping", "sinty-ai"])
+
+fn DevicePlugins() cells.List<String> { devicePluginsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var devicePeerPluginsKept cells.List<String> = cells.TextsOf(["share", "ping"])
+
+fn DevicePeerPlugins() cells.List<String> { devicePeerPluginsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn DeviceIconFor(typeValue String) String {
+    if typeValue == "phone" || typeValue == "smartphone" return "phone-symbolic"
+    if typeValue == "tablet" return "phone-symbolic"
+    if typeValue == "tv" return "tv-symbolic"
+    return "computer-symbolic"
+}

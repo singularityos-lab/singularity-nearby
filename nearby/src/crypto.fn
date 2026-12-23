@@ -1,0 +1,264 @@
+package main
+
+import sinty.cells
+import sinty.values
+import texts
+
+extern c fn bytesNew(data *const u8, size u64) *void as nearby_bytes_new
+extern c fn bytesSize(data *void) u64 as nearby_bytes_size
+extern c fn bytesCopy(data *void, out *u8) void as nearby_bytes_copy
+extern c fn bytesFree(data *void) void as nearby_bytes_free
+extern c fn cryptoRandom(length u64, &problem *u8) *void as nearby_crypto_random
+extern c fn cryptoSha256(data *void) *void as nearby_crypto_sha256
+extern c fn cryptoSha512(data *void) *void as nearby_crypto_sha512
+extern c fn cryptoHmac(key *void, data *void) *void as nearby_crypto_hmac_sha256
+extern c fn cryptoHkdf(ikm *void, salt *void, info *void, length u64, &problem *u8) *void as nearby_crypto_hkdf_sha256
+extern c fn cryptoEncrypt(key *void, iv *void, plain *void, &problem *u8) *void as nearby_crypto_aes_cbc_encrypt
+extern c fn cryptoDecrypt(key *void, iv *void, sealed *void, &problem *u8) *void as nearby_crypto_aes_cbc_decrypt
+extern c fn cryptoSeal(key *void, plain *void, associated *void, &problem *u8) *void as nearby_crypto_gcm_seal
+extern c fn cryptoOpen(key *void, sealed *void, associated *void, &problem *u8) *void as nearby_crypto_gcm_open
+extern c fn cryptoGenerate(&secret *void, &x *void, &y *void, &problem *u8) bool as nearby_crypto_p256_generate
+extern c fn cryptoShared(secret *void, x *void, y *void, peerX *void, peerY *void, &problem *u8) *void as nearby_crypto_p256_shared
+extern c fn certsGenerate(name *const u8, &cert *u8, &key *u8, &problem *u8) bool as nearby_certs_generate
+extern c fn certsPublicKey(cert *const u8, &problem *u8) *void as nearby_certs_public_key_der
+extern c fn certsCommonName(cert *const u8, &problem *u8) *u8 as nearby_certs_common_name
+extern c fn envelopeSeal(key *const u8, cert *const u8, context *const u8, timestamp i64, plain *void, &problem *u8) *void as nearby_envelope_seal
+extern c fn envelopeOpen(key *const u8, cert *const u8, context *const u8, sealed *void, &timestamp i64, &problem *u8) *void as nearby_envelope_open
+
+/// Bytes lent to the native code, wiped when they are no longer needed.
+struct lent {
+    handle *void
+
+    fn drop(&self) void {
+        // SAFETY: this is the only owner of the copy.
+        unsafe { bytesFree(self.handle) }
+    }
+}
+
+fn lend(data values.Octets) lent {
+    // SAFETY: the bytes are copied before the call returns.
+    unsafe {
+        if data.IsNull() { return lent { handle = bytesNew(null<*const u8>(), 0) } }
+        return lent { handle = bytesNew(pointerCast<*const u8>(data.Data()), values.UlongOfI32(data.Size())) }
+    }
+}
+
+/// Takes the bytes the native code made and frees them.
+fn taken(made *void) values.Octets {
+    // SAFETY: the bytes come from the native code, which gives them to one owner.
+    unsafe {
+        const data = values.NewOctets(values.IntOfU64(bytesSize(made)))
+        if data.Size() > 0 { bytesCopy(made, pointerCast<*u8>(data.Data())) }
+        bytesFree(made)
+        return data
+    }
+}
+
+/// Gives the bytes the native code made, or the problem it told as a fault of a domain.
+fn answered(made *void, problem *u8, domain String) Result<values.Octets, values.Fault> {
+    // SAFETY: a problem is told only when there are no bytes, and is freed once.
+    unsafe {
+        if made == null<*void>() { return .Err(values.NewFault(domain, texts.TextFromMalloc(problem))) }
+    }
+    .Ok(taken(made))
+}
+
+fn cryptoFault() String { "NearbyCryptoError" }
+
+fn CryptoRandom(length i32) Result<values.Octets, values.Fault> {
+    // SAFETY: the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoRandom(values.UlongOfI32(length), &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+fn CryptoSha256(data values.Octets) values.Octets {
+    const given = lend(data)
+    // SAFETY: the bytes live until the call returns.
+    unsafe { return taken(cryptoSha256(given.handle)) }
+}
+
+fn CryptoSha512(data values.Octets) values.Octets {
+    const given = lend(data)
+    // SAFETY: the bytes live until the call returns.
+    unsafe { return taken(cryptoSha512(given.handle)) }
+}
+
+fn CryptoHmacSha256(key values.Octets, data values.Octets) values.Octets {
+    const secret = lend(key)
+    const given = lend(data)
+    // SAFETY: the bytes live until the call returns.
+    unsafe { return taken(cryptoHmac(secret.handle, given.handle)) }
+}
+
+fn CryptoHkdfSha256(ikm values.Octets, salt values.Octets, info values.Octets, length i32) Result<values.Octets, values.Fault> {
+    const secret = lend(ikm)
+    const grain = lend(salt)
+    const purpose = lend(info)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoHkdf(secret.handle, grain.handle, purpose.handle, values.UlongOfI32(length), &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+fn CryptoAesCbcEncrypt(key values.Octets, iv values.Octets, plain values.Octets) Result<values.Octets, values.Fault> {
+    const secret = lend(key)
+    const start = lend(iv)
+    const given = lend(plain)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoEncrypt(secret.handle, start.handle, given.handle, &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+fn CryptoAesCbcDecrypt(key values.Octets, iv values.Octets, sealed values.Octets) Result<values.Octets, values.Fault> {
+    const secret = lend(key)
+    const start = lend(iv)
+    const given = lend(sealed)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoDecrypt(secret.handle, start.handle, given.handle, &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+fn CryptoGcmSeal(key values.Octets, plain values.Octets, associated values.Octets) Result<values.Octets, values.Fault> {
+    const secret = lend(key)
+    const given = lend(plain)
+    const beside = lend(associated)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoSeal(secret.handle, given.handle, beside.handle, &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+fn CryptoGcmOpen(key values.Octets, sealed values.Octets, associated values.Octets) Result<values.Octets, values.Fault> {
+    const secret = lend(key)
+    const given = lend(sealed)
+    const beside = lend(associated)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoOpen(secret.handle, given.handle, beside.handle, &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+/// A key pair on the P-256 curve.
+struct KeyPair {
+    Secret values.Octets
+    X values.Octets
+    Y values.Octets
+}
+
+fn CryptoP256Generate() Result<KeyPair, values.Fault> {
+    // SAFETY: the three parts are taken once when the call succeeds, the problem when it fails.
+    unsafe {
+        var problem = null<*u8>()
+        var secret = null<*void>()
+        var x = null<*void>()
+        var y = null<*void>()
+        if !cryptoGenerate(&secret, &x, &y, &problem) {
+            return .Err(values.NewFault(cryptoFault(), texts.TextFromMalloc(problem)))
+        }
+        return .Ok(KeyPair { Secret = taken(secret) X = taken(x) Y = taken(y) })
+    }
+}
+
+fn CryptoP256Shared(pair KeyPair, peerX values.Octets, peerY values.Octets) Result<values.Octets, values.Fault> {
+    const secret = lend(pair.Secret)
+    const x = lend(pair.X)
+    const y = lend(pair.Y)
+    const otherX = lend(peerX)
+    const otherY = lend(peerY)
+    // SAFETY: the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = cryptoShared(secret.handle, x.handle, y.handle, otherX.handle, otherY.handle, &problem)
+        return answered(made, problem, cryptoFault())
+    }
+}
+
+/// A certificate and its private key as PEM texts.
+struct CertificatePair {
+    CertPem String
+    KeyPem String
+}
+
+fn CertsGenerate(name String) Result<CertificatePair, values.Fault> {
+    const common = texts.NewCText(name)
+    // SAFETY: the name lives until the call returns; the texts and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        var cert = null<*u8>()
+        var key = null<*u8>()
+        if !certsGenerate(common.Pointer(), &cert, &key, &problem) {
+            return .Err(values.NewFault("GLib.IOError.FAILED", texts.TextFromMalloc(problem)))
+        }
+        return .Ok(CertificatePair { CertPem = texts.TextFromMalloc(cert) KeyPem = texts.TextFromMalloc(key) })
+    }
+}
+
+fn CertsPublicKeyDer(certPem String) Result<values.Octets, values.Fault> {
+    const cert = texts.NewCText(certPem)
+    // SAFETY: the text lives until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = certsPublicKey(cert.Pointer(), &problem)
+        return answered(made, problem, "GLib.IOError.FAILED")
+    }
+}
+
+fn CertsCommonName(certPem String) Result<String, values.Fault> {
+    const cert = texts.NewCText(certPem)
+    // SAFETY: the text lives until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = certsCommonName(cert.Pointer(), &problem)
+        if made == null<*u8>() { return .Err(values.NewFault("GLib.IOError.FAILED", texts.TextFromMalloc(problem))) }
+        return .Ok(texts.TextFromMalloc(made))
+    }
+}
+
+fn EnvelopeSeal(ownKeyPem String, peerCertPem String, context String, timestamp i64, plain values.Octets) Result<values.Octets, values.Fault> {
+    const key = texts.NewCText(ownKeyPem)
+    const cert = texts.NewCText(peerCertPem)
+    const purpose = texts.NewCText(context)
+    const given = lend(plain)
+    // SAFETY: the texts and the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = envelopeSeal(key.Pointer(), cert.Pointer(), purpose.Pointer(), timestamp, given.handle, &problem)
+        return answered(made, problem, "NearbyEnvelopeError")
+    }
+}
+
+/// What a sealed package held and when it was sealed.
+struct OpenedEnvelope {
+    Plain values.Octets
+    Timestamp i64
+}
+
+fn EnvelopeOpen(ownKeyPem String, peerCertPem String, context String, sealed values.Octets) Result<OpenedEnvelope, values.Fault> {
+    const key = texts.NewCText(ownKeyPem)
+    const cert = texts.NewCText(peerCertPem)
+    const purpose = texts.NewCText(context)
+    const given = lend(sealed)
+    var timestamp i64 = 0
+    // SAFETY: the texts and the bytes live until the call returns; the answer and the problem are taken once.
+    unsafe {
+        var problem = null<*u8>()
+        const made = envelopeOpen(key.Pointer(), cert.Pointer(), purpose.Pointer(), given.handle, &timestamp, &problem)
+        const plain = answered(made, problem, "NearbyEnvelopeError") else fault { return .Err(fault) }
+        return .Ok(OpenedEnvelope { Plain = plain Timestamp = timestamp })
+    }
+}

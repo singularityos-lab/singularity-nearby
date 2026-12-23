@@ -1,0 +1,2245 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit
+import sit.gio
+import std.text as strings
+
+struct collabTransportReceived {
+    person String
+    message jsondoc.Object
+}
+
+struct collabReceived {
+    session String
+    author String
+    data String
+}
+
+struct collabJoined {
+    session String
+    person String
+    name String
+}
+
+struct collabLeft {
+    session String
+    person String
+    name String
+}
+
+struct collabAnswered {
+    session String
+    name String
+    accepted bool
+}
+
+struct collabOffered {
+    offer String
+    name String
+    kind String
+    title String
+    invite bool
+}
+
+struct collabPersonData {
+    id String
+    name String
+    deviceType String
+    provider String
+    full bool
+}
+
+struct CollabPerson implements cells.Handle<CollabPerson> {
+    cell cells.Cell<collabPersonData>
+
+    fn Clone(self) CollabPerson { CollabPerson { cell = self.cell.Clone() } }
+
+    fn Same(self, other CollabPerson) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data collabPersonData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data collabPersonData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data collabPersonData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data collabPersonData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data collabPersonData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data collabPersonData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn Provider(self) String { cells.Read(self.cell, fn(data collabPersonData) String { strings.Copy(data.provider) }) }
+
+    fn SetProvider(self, value String) void { self.cell.Edit(fn(&data collabPersonData) void capture(value) { data.provider = strings.Copy(value) }) }
+
+    fn Full(self) bool { cells.Read(self.cell, fn(data collabPersonData) bool { data.full }) }
+
+    fn SetFull(self, value bool) void { self.cell.Edit(fn(&data collabPersonData) void capture(value) { data.full = value }) }
+
+    fn ToVariant(self, providerName String) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("id", self.IdValue())
+        d.Set("name", self.Name())
+        d.Set("device-type", self.DeviceType())
+        d.Set("icon", DeviceIconFor(self.DeviceType()))
+        d.Set("provider", self.Provider())
+        d.Set("provider-name", strings.Copy(providerName))
+        d.Set("sessions", self.Full())
+        return d
+    }
+}
+
+fn NoCollabPerson() CollabPerson { CollabPerson { cell = cells.NullCell<collabPersonData>() } }
+
+fn collabPersonFields() collabPersonData {
+
+    collabPersonData {
+        id = ""
+        name = ""
+        deviceType = ""
+        provider = ""
+        full = false
+    }
+}
+
+fn freshCollabPerson() CollabPerson {
+
+    CollabPerson { cell = cells.NewCell(collabPersonFields()) }
+}
+
+fn NewCollabPerson() CollabPerson {
+    const made = freshCollabPerson()
+    made
+}
+
+struct collabTransportData {
+    receivedEvent cells.Signal<collabTransportReceived>
+    changedEvent cells.Signal<bool>
+    connectedEvent cells.Signal<String>
+}
+
+enum collabTransportSort {
+    Plain
+    LanTransport(cells.Cell<lanTransportData>)
+    ExternalTransport(cells.Cell<externalTransportData>)
+    InternetTransport(cells.Cell<internetTransportData>)
+}
+
+methods collabTransportSort {
+    fn Clone(self) collabTransportSort {
+        match self {
+            Plain: .Plain
+            LanTransport(held): .LanTransport(held.Clone())
+            ExternalTransport(held): .ExternalTransport(held.Clone())
+            InternetTransport(held): .InternetTransport(held.Clone())
+        }
+    }
+
+    fn asLanTransport(self, node CollabTransport) LanTransport {
+        match self {
+            LanTransport(held): LanTransport { base = node.Clone() cell = held.Clone() }
+            _: NoLanTransport()
+        }
+    }
+
+    fn isLanTransport(self) bool {
+        match self {
+            LanTransport(_held): true
+            _: false
+        }
+    }
+
+    fn asExternalTransport(self, node CollabTransport) ExternalTransport {
+        match self {
+            ExternalTransport(held): ExternalTransport { base = node.Clone() cell = held.Clone() }
+            _: NoExternalTransport()
+        }
+    }
+
+    fn isExternalTransport(self) bool {
+        match self {
+            ExternalTransport(_held): true
+            _: false
+        }
+    }
+
+    fn asInternetTransport(self, node CollabTransport) InternetTransport {
+        match self {
+            InternetTransport(held): InternetTransport { base = node.Clone() cell = held.Clone() }
+            _: NoInternetTransport()
+        }
+    }
+
+    fn isInternetTransport(self) bool {
+        match self {
+            InternetTransport(_held): true
+            _: false
+        }
+    }
+}
+
+struct CollabTransport implements cells.Handle<CollabTransport> {
+    cell cells.Cell<collabTransportData>
+    sort collabTransportSort
+
+    fn Clone(self) CollabTransport { CollabTransport { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other CollabTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn OnReceived(self, $handler fn(String, jsondoc.Object) void) u64 { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<collabTransportReceived> { data.receivedEvent.Clone() }).Connect(fn(value collabTransportReceived) void capture($handler) { handler(value.person, value.message) }) }
+
+    fn EmitReceived(self, person String, message jsondoc.Object) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<collabTransportReceived> { data.receivedEvent.Clone() }).Emit(collabTransportReceived { person = strings.Copy(person) message = message.Clone() }) }
+
+    fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<collabTransportReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnConnected(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<String> { data.connectedEvent.Clone() }).Connect($handler) }
+
+    fn EmitConnected(self, person String) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<String> { data.connectedEvent.Clone() }).Emit(person) }
+
+    fn ForgetConnected(self, id u64) void { cells.Read(self.cell, fn(data collabTransportData) cells.Signal<String> { data.connectedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data collabTransportData) cells.Signal<collabTransportReceived> { data.receivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabTransportData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabTransportData) cells.Signal<String> { data.connectedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IdValue(self) String {
+        if self.IsInternetTransport() return self.AsInternetTransport().IdValue()
+        if self.IsExternalTransport() return self.AsExternalTransport().IdValue()
+        if self.IsLanTransport() return self.AsLanTransport().IdValue()
+        panic("abstract")
+    }
+
+    fn DisplayName(self) String {
+        if self.IsInternetTransport() return self.AsInternetTransport().DisplayName()
+        if self.IsExternalTransport() return self.AsExternalTransport().DisplayName()
+        if self.IsLanTransport() return self.AsLanTransport().DisplayName()
+        panic("abstract")
+    }
+
+    fn Builtin(self) bool {
+        if self.IsInternetTransport() return self.AsInternetTransport().Builtin()
+        if self.IsExternalTransport() return self.AsExternalTransport().Builtin()
+        if self.IsLanTransport() return self.AsLanTransport().Builtin()
+        panic("abstract")
+    }
+
+    fn People(self) cells.List<CollabPerson> {
+        if self.IsInternetTransport() return self.AsInternetTransport().People()
+        if self.IsExternalTransport() return self.AsExternalTransport().People()
+        if self.IsLanTransport() return self.AsLanTransport().People()
+        panic("abstract")
+    }
+
+    fn Deliver(self, person String, message jsondoc.Object) bool {
+        if self.IsInternetTransport() return self.AsInternetTransport().Deliver(person, message)
+        if self.IsExternalTransport() return self.AsExternalTransport().Deliver(person, message)
+        if self.IsLanTransport() return self.AsLanTransport().Deliver(person, message)
+        panic("abstract")
+    }
+
+    fn SendText(self, person String, text String) bool {
+        if self.IsLanTransport() return self.AsLanTransport().SendText(person, text)
+        self.ownSendText(person, text)
+    }
+
+    fn ownSendText(self, person String, text String) bool {
+        return false
+    }
+
+    fn AsLanTransport(self) LanTransport { self.sort.asLanTransport(self) }
+
+    fn IsLanTransport(self) bool { self.sort.isLanTransport() }
+
+    fn AsExternalTransport(self) ExternalTransport { self.sort.asExternalTransport(self) }
+
+    fn IsExternalTransport(self) bool { self.sort.isExternalTransport() }
+
+    fn AsInternetTransport(self) InternetTransport { self.sort.asInternetTransport(self) }
+
+    fn IsInternetTransport(self) bool { self.sort.isInternetTransport() }
+}
+
+fn NoCollabTransport() CollabTransport { CollabTransport { cell = cells.NullCell<collabTransportData>() sort = .Plain } }
+
+fn collabTransportFields() collabTransportData {
+
+    collabTransportData {
+        receivedEvent = cells.NewSignal<collabTransportReceived>()
+        changedEvent = cells.NewSignal<bool>()
+        connectedEvent = cells.NewSignal<String>()
+    }
+}
+
+struct lanTransportData {
+    serviceValue weakService
+    partial cells.Map<String, cells.Map<i32, String>>
+}
+
+struct LanTransport implements cells.Handle<LanTransport> {
+    base CollabTransport
+    cell cells.Cell<lanTransportData>
+
+    fn Clone(self) LanTransport { LanTransport { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other LanTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Service(self) Service { cells.Read(self.cell, fn(data lanTransportData) Service { data.serviceValue.Get() }) }
+
+    fn SetService(self, value Service) void { self.cell.Edit(fn(&data lanTransportData) void capture(value) { data.serviceValue = value.Weak() }) }
+
+    fn Partial(self) cells.Map<String, cells.Map<i32, String>> { cells.Read(self.cell, fn(data lanTransportData) cells.Map<String, cells.Map<i32, String>> { data.partial.Clone() }) }
+
+    fn SetPartial(self, value cells.Map<String, cells.Map<i32, String>>) void { self.cell.Edit(fn(&data lanTransportData) void capture(value) { data.partial = value.Clone() }) }
+
+    fn IdValue(self) String {
+        return "lan"
+    }
+
+    fn DisplayName(self) String {
+        return i18n.TrIn("singularity-nearby", "Local Network")
+    }
+
+    fn Builtin(self) bool {
+        return true
+    }
+
+    fn People(self) cells.List<CollabPerson> {
+        const list = cells.Handles<CollabPerson>()
+        for d in self.Service().CollabDevices().Items() {
+            if !d.Paired() || !d.Reachable() continue
+            const p = NewCollabPerson()
+            p.SetIdValue(d.IdValue())
+            p.SetName(d.Name())
+            p.SetDeviceType(d.DeviceType())
+            p.SetProvider(self.IdValue())
+            p.SetFull(d.Incoming().Contains(LanTransportPacket()))
+            list.Add(p.Clone())
+        }
+        return list
+    }
+
+    fn Deliver(self, person String, message jsondoc.Object) bool {
+        const d = self.Service().CollabDevice(person)
+        if d.IsNull() || !d.Paired() || !d.Reachable() || !d.Incoming().Contains(LanTransportPacket()) return false
+        const text = CollabEncode(message)
+        if cells.Length(text) <= LanTransportChunk() {
+            self.Service().CollabSend(d, NewPacket(LanTransportPacket(), jsondoc.NoObject()).SetString("m", text))
+            return true
+        }
+        const id = values.NewUuid()
+        const n = (cells.Length(text) + LanTransportChunk() - 1) / LanTransportChunk()
+        if n > LanTransportMaxParts() return false
+        for i in range(0, n, 1) {
+            const start = i * LanTransportChunk()
+            const len = numeric.MinInt(LanTransportChunk(), cells.Length(text) - start)
+            const p = NewPacket(LanTransportPacket(), jsondoc.NoObject()).SetString("c", id).SetInt("i", i64.From(i)).SetInt("n", i64.From(n)).SetString("part", values.EncodeBase64(values.OctetsOfText(text).Slice(start, start + len)))
+            self.Service().CollabSend(d, p)
+        }
+        return true
+    }
+
+    fn SendText(self, person String, text String) bool {
+        const d = self.Service().CollabDevice(person)
+        if d.IsNull() || !d.Paired() || !d.Reachable() || !d.Accepts(PacketShare()) return false
+        self.Service().CollabSend(d, NewPacket(PacketShare(), jsondoc.NoObject()).SetString("text", text))
+        return true
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        const chunk = p.GetString("c", .Some(""))
+        if !cells.IsText(chunk, "") {
+            const n = values.IntOfI64(p.GetInt("n", 0))
+            const i = values.IntOfI64(p.GetInt("i", -1))
+            if n <= 0 || n > LanTransportMaxParts() || i < 0 || i >= n return
+            const key = d.IdValue() + "/" + cells.OrEmpty(chunk)
+            var parts = values.ValueOr<cells.Map<i32, String>>(self.Partial().Get(key), cells.NullMap<i32, String>())
+            if parts.IsNull() {
+                if self.Partial().Size() > 64 {
+                    self.Partial().Clear()
+                }
+                parts = cells.IntMap<String>(fn(value String) String { strings.Copy(value) })
+                self.Partial().Set(strings.Copy(key), parts.Clone())
+            }
+            parts.Set(i, cells.OrEmpty(p.GetString("part", .Some(""))))
+            if parts.Size() < n return
+            discard self.Partial().Unset(key)
+            const buf = values.NewOctets(0)
+            for k in range(0, n, 1) {
+                buf.AddAll(values.DecodeBase64(cells.OrEmpty(parts.Get(k))))
+            }
+            buf.AddAll(values.OctetsOfInts([0]))
+            const whole = CollabDecode(buf.Text())
+            if !whole.IsNull() {
+                self.base.EmitReceived(d.IdValue(), whole)
+            }
+            return
+        }
+        const message = CollabDecode(cells.OrEmpty(p.GetString("m", .Some(""))))
+        if !message.IsNull() {
+            self.base.EmitReceived(d.IdValue(), message)
+        }
+    }
+}
+
+fn NoLanTransport() LanTransport { LanTransport { base = NoCollabTransport() cell = cells.NullCell<lanTransportData>() } }
+
+fn lanTransportFields() lanTransportData {
+
+    lanTransportData {
+        serviceValue = NoService().Weak()
+        partial = cells.TextMap<cells.Map<i32, String>>(fn(value cells.Map<i32, String>) cells.Map<i32, String> { value.Clone() })
+    }
+}
+
+fn freshLanTransport() LanTransport {
+    const cell0 = cells.NewCell(lanTransportFields())
+    LanTransport { base = CollabTransport { cell = cells.NewCell(collabTransportFields()) sort = .LanTransport(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewLanTransport(serviceValue Service) LanTransport {
+    const made = freshLanTransport()
+    made.SetService(serviceValue.Clone())
+    made
+}
+
+fn LanTransportPacket() String { "sinty.collab" }
+
+fn LanTransportChunk() i32 { 512 * 1024 }
+
+fn LanTransportMaxParts() i32 { 2048 }
+
+struct externalTransportData {
+    id String
+    name String
+    proxy CollabProvider
+    cached cells.List<CollabPerson>
+}
+
+struct ExternalTransport implements cells.Handle<ExternalTransport> {
+    base CollabTransport
+    cell cells.Cell<externalTransportData>
+
+    fn Clone(self) ExternalTransport { ExternalTransport { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other ExternalTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data externalTransportData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data externalTransportData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data externalTransportData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data externalTransportData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Proxy(self) CollabProvider { cells.Read(self.cell, fn(data externalTransportData) CollabProvider { data.proxy.Clone() }) }
+
+    fn SetProxy(self, value CollabProvider) void { self.cell.Edit(fn(&data externalTransportData) void capture(value) { data.proxy = value.Clone() }) }
+
+    fn Cached(self) cells.List<CollabPerson> { cells.Read(self.cell, fn(data externalTransportData) cells.List<CollabPerson> { data.cached.Clone() }) }
+
+    fn SetCached(self, value cells.List<CollabPerson>) void { self.cell.Edit(fn(&data externalTransportData) void capture(value) { data.cached = value.Clone() }) }
+
+    fn IdValue(self) String {
+        return self.IdValue()
+    }
+
+    fn DisplayName(self) String {
+        return self.Name()
+    }
+
+    fn Builtin(self) bool {
+        return false
+    }
+
+    fn Refresh(self) void {
+        const list = cells.Handles<CollabPerson>()
+        match self.Proxy().ListPeople() {
+            Ok(people): {
+                for person in people.Items() {
+                    person.SetProvider(self.IdValue())
+                    list.Add(person)
+                }
+            }
+            Err(e): { values.Debug("collab: provider " + self.IdValue() + ": " + e.Message) }
+        }
+        const before = cells.TextSet()
+        for p in self.Cached().Items() { discard before.Add(p.IdValue()) }
+        self.SetCached(list.Clone())
+        for p2 in list.Items() {
+            if !before.Has(p2.IdValue()) { self.base.EmitConnected(p2.IdValue()) }
+        }
+        self.base.EmitChanged()
+    }
+
+    fn People(self) cells.List<CollabPerson> {
+        return self.Cached()
+    }
+
+    fn Deliver(self, person String, message jsondoc.Object) bool {
+        if self.Proxy().IsNull() return false
+        var known = false
+        for p in self.Cached().Items() {
+            if p.IdValue() == person {
+                known = true
+            }
+        }
+        if !known return false
+        const owner = self.Clone()
+        const person2 = strings.Copy(person)
+        const encoded = CollabEncode(message)
+        fibers.Start(fn() void capture($owner, $person2, $encoded) {
+            match owner.Proxy().Send(person2, encoded) {
+                Ok(done): { discard done }
+                Err(e): { values.Warn("collab: provider " + owner.IdValue() + ": " + e.Message) }
+            }
+        })
+        return true
+    }
+}
+
+fn NoExternalTransport() ExternalTransport { ExternalTransport { base = NoCollabTransport() cell = cells.NullCell<externalTransportData>() } }
+
+fn externalTransportFields() externalTransportData {
+
+    externalTransportData {
+        id = ""
+        name = ""
+        proxy = NoCollabProvider()
+        cached = cells.Handles<CollabPerson>()
+    }
+}
+
+fn freshExternalTransport() ExternalTransport {
+    const cell0 = cells.NewCell(externalTransportFields())
+    ExternalTransport { base = CollabTransport { cell = cells.NewCell(collabTransportFields()) sort = .ExternalTransport(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewExternalTransport(id String, name String, busName String, objectPath String) ExternalTransport {
+    const made = freshExternalTransport()
+    made.SetIdValue(strings.Copy(id))
+    made.SetName(strings.Copy(name))
+    const owner = made.Clone()
+    const wanted = strings.Copy(busName)
+    const at = strings.Copy(objectPath)
+    fibers.Start(fn() void capture($owner, $wanted, $at) {
+        const proxy = ReachCollabProvider(wanted, at) else e {
+            values.Warn("collab: provider " + owner.IdValue() + ": " + e.Message)
+            return
+        }
+        owner.SetProxy(proxy)
+        const again = owner.Clone()
+        proxy.OnPeopleChanged(fn() void capture($again) {
+            const mine = again.Clone()
+            fibers.Start(fn() void capture($mine) { mine.Refresh() })
+        })
+        const told = owner.Clone()
+        proxy.OnReceived(fn(person String, message String) void capture($told) {
+            const m = CollabDecode(message)
+            if !m.IsNull() { told.base.EmitReceived(person, m) }
+        })
+        owner.Refresh()
+    })
+    made
+}
+
+struct collabSessionData {
+    id String
+    kind String
+    title String
+    role String
+    host String
+    hostName String
+    appBus String
+    peers cells.Map<String, String>
+    pending cells.List<String>
+    log cells.List<String>
+    journal cells.List<String>
+    snapshot String
+}
+
+struct CollabSession implements cells.Handle<CollabSession> {
+    cell cells.Cell<collabSessionData>
+
+    fn Clone(self) CollabSession { CollabSession { cell = self.cell.Clone() } }
+
+    fn Same(self, other CollabSession) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Role(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.role) }) }
+
+    fn SetRole(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.role = strings.Copy(value) }) }
+
+    fn Host(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.host) }) }
+
+    fn SetHost(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.host = strings.Copy(value) }) }
+
+    fn HostName(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.hostName) }) }
+
+    fn SetHostName(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.hostName = strings.Copy(value) }) }
+
+    fn AppBus(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.appBus) }) }
+
+    fn SetAppBus(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.appBus = strings.Copy(value) }) }
+
+    fn Peers(self) cells.Map<String, String> { cells.Read(self.cell, fn(data collabSessionData) cells.Map<String, String> { data.peers.Clone() }) }
+
+    fn SetPeers(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.peers = value.Clone() }) }
+
+    fn Pending(self) cells.List<String> { cells.Read(self.cell, fn(data collabSessionData) cells.List<String> { data.pending.Clone() }) }
+
+    fn SetPending(self, value cells.List<String>) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.pending = value.Clone() }) }
+
+    fn Log(self) cells.List<String> { cells.Read(self.cell, fn(data collabSessionData) cells.List<String> { data.log.Clone() }) }
+
+    fn SetLog(self, value cells.List<String>) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.log = value.Clone() }) }
+
+    fn JournalValue(self) cells.List<String> { cells.Read(self.cell, fn(data collabSessionData) cells.List<String> { data.journal.Clone() }) }
+
+    fn SetJournalValue(self, value cells.List<String>) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.journal = value.Clone() }) }
+
+    fn Snapshot(self) String { cells.Read(self.cell, fn(data collabSessionData) String { strings.Copy(data.snapshot) }) }
+
+    fn SetSnapshot(self, value String) void { self.cell.Edit(fn(&data collabSessionData) void capture(value) { data.snapshot = strings.Copy(value) }) }
+
+    fn Hosting(self) bool {
+        return self.Host() == ""
+    }
+
+    fn Remember(self, data String) void {
+        self.JournalValue().Add(strings.Copy(data))
+        while self.JournalValue().Size() > CollabSessionJournal() {
+            discard self.JournalValue().RemoveAt(0)
+        }
+    }
+
+    fn ToJson(self) jsondoc.Object {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("id", self.IdValue())
+        o.SetStringMember("kind", self.Kind())
+        o.SetStringMember("title", self.Title())
+        o.SetStringMember("role", self.Role())
+        o.SetStringMember("host", self.Host())
+        o.SetStringMember("hostName", self.HostName())
+        const p = jsondoc.NewObject()
+        const table = self.Peers()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            p.SetStringMember(key, entry)
+        }
+        o.SetObjectMember("peers", p)
+        const waiting = jsondoc.NewArray()
+        for person in self.Pending().Items() {
+            waiting.AddStringElement(person)
+        }
+        o.SetArrayMember("pending", waiting)
+        if cells.Length(self.Snapshot()) <= CollabSessionKeepSnapshot() {
+            o.SetStringMember("snapshot", self.Snapshot())
+        }
+        const j = jsondoc.NewArray()
+        for op in self.JournalValue().Items() {
+            j.AddStringElement(op)
+        }
+        o.SetArrayMember("journal", j)
+        return o
+    }
+}
+
+fn NoCollabSession() CollabSession { CollabSession { cell = cells.NullCell<collabSessionData>() } }
+
+fn collabSessionFields() collabSessionData {
+
+    collabSessionData {
+        id = ""
+        kind = ""
+        title = ""
+        role = ""
+        host = ""
+        hostName = ""
+        appBus = ""
+        peers = cells.TextTable()
+        pending = cells.Texts()
+        log = cells.Texts()
+        journal = cells.Texts()
+        snapshot = ""
+    }
+}
+
+fn freshCollabSession() CollabSession {
+
+    CollabSession { cell = cells.NewCell(collabSessionFields()) }
+}
+
+fn NewCollabSession() CollabSession {
+    const made = freshCollabSession()
+    made
+}
+
+fn CollabSessionJournal() i32 { 2000 }
+
+fn CollabSessionKeepSnapshot() i32 { 1024 * 1024 }
+
+fn CollabSessionFromJson(o jsondoc.Object) CollabSession {
+    const s = NewCollabSession()
+    s.SetIdValue(o.GetStringMemberWithDefault("id", ""))
+    s.SetKind(o.GetStringMemberWithDefault("kind", ""))
+    s.SetTitle(o.GetStringMemberWithDefault("title", ""))
+    s.SetRole(o.GetStringMemberWithDefault("role", "edit"))
+    s.SetHost(o.GetStringMemberWithDefault("host", ""))
+    s.SetHostName(o.GetStringMemberWithDefault("hostName", ""))
+    if o.HasMember("peers") {
+        const p = o.GetObjectMember("peers")
+        for k in p.GetMembers().Items() {
+            s.Peers().Set(strings.Copy(k), p.GetStringMember(k))
+        }
+    }
+    if o.HasMember("pending") {
+        const s2 = s.Clone()
+        o.GetArrayMember("pending").ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($s2) {
+            s2.Pending().Add(cells.OrEmpty(node.GetString()))
+        })
+    }
+    s.SetSnapshot(o.GetStringMemberWithDefault("snapshot", ""))
+    if o.HasMember("journal") {
+        const s2 = s.Clone()
+        o.GetArrayMember("journal").ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($s2) {
+            s2.JournalValue().Add(cells.OrEmpty(node.GetString()))
+        })
+    }
+    return s
+}
+
+struct collabData {
+    serviceValue weakService
+    statePath String
+    transports cells.List<CollabTransport>
+    sessions cells.Map<String, CollabSession>
+    queue cells.Map<String, cells.List<String>>
+    logHistory cells.List<jsondoc.Object>
+    offers cells.Map<String, jsondoc.Object>
+    enabled bool
+    saveId u32
+    lan LanTransport
+    net InternetTransport
+    peopleChangedEvent cells.Signal<bool>
+    sessionsChangedEvent cells.Signal<bool>
+    receivedEvent cells.Signal<collabReceived>
+    joinedEvent cells.Signal<collabJoined>
+    leftEvent cells.Signal<collabLeft>
+    endedEvent cells.Signal<String>
+    answeredEvent cells.Signal<collabAnswered>
+    offeredEvent cells.Signal<collabOffered>
+    offerClosedEvent cells.Signal<String>
+    linksChangedEvent cells.Signal<bool>
+}
+
+struct Collab implements cells.Handle<Collab> {
+    cell cells.Cell<collabData>
+
+    fn Clone(self) Collab { Collab { cell = self.cell.Clone() } }
+
+    fn Same(self, other Collab) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Service(self) Service { cells.Read(self.cell, fn(data collabData) Service { data.serviceValue.Get() }) }
+
+    fn SetService(self, value Service) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.serviceValue = value.Weak() }) }
+
+    fn StatePath(self) String { cells.Read(self.cell, fn(data collabData) String { strings.Copy(data.statePath) }) }
+
+    fn SetStatePath(self, value String) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.statePath = strings.Copy(value) }) }
+
+    fn Transports(self) cells.List<CollabTransport> { cells.Read(self.cell, fn(data collabData) cells.List<CollabTransport> { data.transports.Clone() }) }
+
+    fn SetTransports(self, value cells.List<CollabTransport>) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.transports = value.Clone() }) }
+
+    fn Sessions(self) cells.Map<String, CollabSession> { cells.Read(self.cell, fn(data collabData) cells.Map<String, CollabSession> { data.sessions.Clone() }) }
+
+    fn SetSessions(self, value cells.Map<String, CollabSession>) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.sessions = value.Clone() }) }
+
+    fn Queue(self) cells.Map<String, cells.List<String>> { cells.Read(self.cell, fn(data collabData) cells.Map<String, cells.List<String>> { data.queue.Clone() }) }
+
+    fn SetQueue(self, value cells.Map<String, cells.List<String>>) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.queue = value.Clone() }) }
+
+    fn LogHistory(self) cells.List<jsondoc.Object> { cells.Read(self.cell, fn(data collabData) cells.List<jsondoc.Object> { data.logHistory.Clone() }) }
+
+    fn SetLogHistory(self, value cells.List<jsondoc.Object>) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.logHistory = value.Clone() }) }
+
+    fn Offers(self) cells.Map<String, jsondoc.Object> { cells.Read(self.cell, fn(data collabData) cells.Map<String, jsondoc.Object> { data.offers.Clone() }) }
+
+    fn SetOffers(self, value cells.Map<String, jsondoc.Object>) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.offers = value.Clone() }) }
+
+    fn EnabledKept(self) bool { cells.Read(self.cell, fn(data collabData) bool { data.enabled }) }
+
+    fn SetEnabledKept(self, value bool) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.enabled = value }) }
+
+    fn SaveId(self) u32 { cells.Read(self.cell, fn(data collabData) u32 { data.saveId }) }
+
+    fn SetSaveId(self, value u32) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.saveId = value }) }
+
+    fn Lan(self) LanTransport { cells.Read(self.cell, fn(data collabData) LanTransport { data.lan.Clone() }) }
+
+    fn SetLan(self, value LanTransport) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.lan = value.Clone() }) }
+
+    fn Net(self) InternetTransport { cells.Read(self.cell, fn(data collabData) InternetTransport { data.net.Clone() }) }
+
+    fn SetNet(self, value InternetTransport) void { self.cell.Edit(fn(&data collabData) void capture(value) { data.net = value.Clone() }) }
+
+    fn OnPeopleChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.peopleChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitPeopleChanged(self) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.peopleChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetPeopleChanged(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.peopleChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnSessionsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.sessionsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitSessionsChanged(self) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.sessionsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetSessionsChanged(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.sessionsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnReceived(self, $handler fn(String, String, String) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<collabReceived> { data.receivedEvent.Clone() }).Connect(fn(value collabReceived) void capture($handler) { handler(value.session, value.author, value.data) }) }
+
+    fn EmitReceived(self, session String, author String, data String) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabReceived> { data.receivedEvent.Clone() }).Emit(collabReceived { session = strings.Copy(session) author = strings.Copy(author) data = strings.Copy(data) }) }
+
+    fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnJoined(self, $handler fn(String, String, String) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<collabJoined> { data.joinedEvent.Clone() }).Connect(fn(value collabJoined) void capture($handler) { handler(value.session, value.person, value.name) }) }
+
+    fn EmitJoined(self, session String, person String, name String) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabJoined> { data.joinedEvent.Clone() }).Emit(collabJoined { session = strings.Copy(session) person = strings.Copy(person) name = strings.Copy(name) }) }
+
+    fn ForgetJoined(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabJoined> { data.joinedEvent.Clone() }).Disconnect(id) }
+
+    fn OnLeft(self, $handler fn(String, String, String) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<collabLeft> { data.leftEvent.Clone() }).Connect(fn(value collabLeft) void capture($handler) { handler(value.session, value.person, value.name) }) }
+
+    fn EmitLeft(self, session String, person String, name String) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabLeft> { data.leftEvent.Clone() }).Emit(collabLeft { session = strings.Copy(session) person = strings.Copy(person) name = strings.Copy(name) }) }
+
+    fn ForgetLeft(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabLeft> { data.leftEvent.Clone() }).Disconnect(id) }
+
+    fn OnEnded(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.endedEvent.Clone() }).Connect($handler) }
+
+    fn EmitEnded(self, session String) void { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.endedEvent.Clone() }).Emit(session) }
+
+    fn ForgetEnded(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.endedEvent.Clone() }).Disconnect(id) }
+
+    fn OnAnswered(self, $handler fn(String, String, bool) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<collabAnswered> { data.answeredEvent.Clone() }).Connect(fn(value collabAnswered) void capture($handler) { handler(value.session, value.name, value.accepted) }) }
+
+    fn EmitAnswered(self, session String, name String, accepted bool) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabAnswered> { data.answeredEvent.Clone() }).Emit(collabAnswered { session = strings.Copy(session) name = strings.Copy(name) accepted = accepted }) }
+
+    fn ForgetAnswered(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabAnswered> { data.answeredEvent.Clone() }).Disconnect(id) }
+
+    fn OnOffered(self, $handler fn(String, String, String, String, bool) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<collabOffered> { data.offeredEvent.Clone() }).Connect(fn(value collabOffered) void capture($handler) { handler(value.offer, value.name, value.kind, value.title, value.invite) }) }
+
+    fn EmitOffered(self, offer String, name String, kind String, title String, invite bool) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabOffered> { data.offeredEvent.Clone() }).Emit(collabOffered { offer = strings.Copy(offer) name = strings.Copy(name) kind = strings.Copy(kind) title = strings.Copy(title) invite = invite }) }
+
+    fn ForgetOffered(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<collabOffered> { data.offeredEvent.Clone() }).Disconnect(id) }
+
+    fn OnOfferClosed(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.offerClosedEvent.Clone() }).Connect($handler) }
+
+    fn EmitOfferClosed(self, offer String) void { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.offerClosedEvent.Clone() }).Emit(offer) }
+
+    fn ForgetOfferClosed(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.offerClosedEvent.Clone() }).Disconnect(id) }
+
+    fn OnLinksChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitLinksChanged(self) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetLinksChanged(self, id u64) void { cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.peopleChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.sessionsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<collabReceived> { data.receivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<collabJoined> { data.joinedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<collabLeft> { data.leftEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.endedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<collabAnswered> { data.answeredEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<collabOffered> { data.offeredEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<String> { data.offerClosedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data collabData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Enabled(self) bool {
+        return self.EnabledKept()
+    }
+
+    fn SetEnabled(self, valueValue bool) void {
+        if self.EnabledKept() == valueValue return
+        self.SetEnabledKept(valueValue)
+        self.ScheduleSave()
+        self.Service().CollabCapabilitiesChanged()
+        self.EmitPeopleChanged()
+    }
+
+    fn AddTransport(self, t CollabTransport) void {
+        self.Transports().Add(t.Clone())
+        const owner = self.Clone()
+        discard t.OnChanged(fn() void capture($owner) {
+            owner.EmitPeopleChanged()
+        })
+        const owner2 = self.Clone()
+        const t2 = t.Clone()
+        discard t.OnConnected(fn(person String) void capture($owner2, $t2) {
+            owner2.Flush(t2.IdValue() + ":" + person)
+        })
+        const owner3 = self.Clone()
+        const t3 = t.Clone()
+        discard t.OnReceived(fn(person String, m jsondoc.Object) void capture($owner3, $t3) {
+            owner3.OnMessage(t3.IdValue() + ":" + person, m)
+        })
+    }
+
+    fn LoadProviders(self) void {
+        for kf in CollabCapabilityFiles().Items() {
+            var failure Option<values.Fault> = .None
+            var failureContinue = false
+            while true {
+                const got = kf.GetString("Capability", "Interface") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                if got != CollabProviderInterface() {
+                    failureContinue = true
+                    break
+                }
+                const got2 = kf.GetString("Capability", "BusName") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const bus = strings.Copy(got2)
+                const got3 = kf.GetString("Capability", "ObjectPath") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const path = strings.Copy(got3)
+                var chosen String = ""
+                if kf.HasKey("Capability", "ProviderId") {
+                    const got4 = kf.GetString("Capability", "ProviderId") else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    chosen = strings.Copy(got4)
+                } else {
+                    chosen = strings.Copy(bus)
+                }
+                const pid = strings.Copy(chosen)
+                var chosen2 String = ""
+                if kf.HasKey("Capability", "Name") {
+                    const got5 = kf.GetLocaleString("Capability", "Name") else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    chosen2 = strings.Copy(got5)
+                } else {
+                    chosen2 = strings.Copy(pid)
+                }
+                const pname = strings.Copy(chosen2)
+                if pid == "lan" || strings.Contains(pid, ":") {
+                    failureContinue = true
+                    break
+                }
+                self.AddTransport(NewExternalTransport(pid, pname, bus, path).base)
+                break
+            }
+            if failureContinue {
+                continue
+            }
+            match failure {
+                Some(e): {
+                    continue
+                }
+                None: {}
+            }
+        }
+    }
+
+    fn TransportFor(self, person String, &local String) CollabTransport {
+        local = ""
+        const colon = cells.IndexOfChar(person, 58, 0)
+        if colon <= 0 return NoCollabTransport()
+        const pid = cells.Substring(person, 0, colon)
+        local = cells.Substring(person, colon + 1, -1)
+        for t in self.Transports().Items() {
+            if t.IdValue() == pid return t.Clone()
+        }
+        return NoCollabTransport()
+    }
+
+    fn FindPerson(self, person String) CollabPerson {
+        var local Option<String> = .None
+        var result String = ""
+        const outcome = self.TransportFor(person, &result)
+        local = .Some(strings.Copy(result))
+        const t = outcome.Clone()
+        if t.IsNull() return NoCollabPerson()
+        for p in t.People().Items() {
+            if cells.IsText(local, p.IdValue()) return p.Clone()
+        }
+        return NoCollabPerson()
+    }
+
+    fn PersonName(self, person String) String {
+        const p = self.FindPerson(person)
+        if !p.IsNull() return p.Name()
+        for s in self.Sessions().Values().Items() {
+            if s.Peers().Has(person) return cells.OrEmpty(s.Peers().Get(person))
+        }
+        return strings.Copy(person)
+    }
+
+    fn PostMessage(self, person String, message jsondoc.Object, queueWhenOffline bool) bool {
+        var local Option<String> = .None
+        var result String = ""
+        const outcome = self.TransportFor(person, &result)
+        local = .Some(strings.Copy(result))
+        const t = outcome.Clone()
+        if !t.IsNull() && t.Deliver(cells.OrEmpty(local), message) return true
+        values.Debug("collab: " + person + " is not reachable, " + ("queued" if queueWhenOffline else "dropped"))
+        if !queueWhenOffline return false
+        var q = values.ValueOr<cells.List<String>>(self.Queue().Get(person), cells.NullList<String>())
+        if q.IsNull() {
+            q = cells.Texts()
+            self.Queue().Set(strings.Copy(person), q.Clone())
+        }
+        q.Add(CollabEncode(message))
+        while q.Size() > CollabMaxQueue() {
+            discard q.RemoveAt(0)
+        }
+        self.ScheduleSave()
+        return false
+    }
+
+    fn Flush(self, person String) void {
+        const q = values.ValueOr<cells.List<String>>(self.Queue().Get(person), cells.NullList<String>())
+        if q.IsNull() || q.Size() == 0 return
+        var local Option<String> = .None
+        var result String = ""
+        const outcome = self.TransportFor(person, &result)
+        local = .Some(strings.Copy(result))
+        const t = outcome.Clone()
+        if t.IsNull() return
+        const rest = cells.Texts()
+        for text in q.Items() {
+            const m = CollabDecode(text)
+            if m.IsNull() continue
+            if rest.Size() > 0 || !t.Deliver(cells.OrEmpty(local), m) {
+                rest.Add(strings.Copy(text))
+            }
+        }
+        if rest.Size() == 0 {
+            discard self.Queue().Unset(person)
+        } else {
+            self.Queue().Set(strings.Copy(person), rest.Clone())
+        }
+        self.ScheduleSave()
+    }
+
+    fn LanConnected(self, deviceId String) void {
+        self.EmitPeopleChanged()
+        self.Flush("lan:" + deviceId)
+    }
+
+    fn ListPeople(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        if !self.EnabledKept() return .Ok(out.Copy())
+        for t in self.Transports().Items() {
+            for p in t.People().Items() {
+                const v = p.ToVariant(t.DisplayName())
+                v.Set("id", t.IdValue() + ":" + p.IdValue())
+                out.Add(v.Clone())
+            }
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn ListProviders(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for t in self.Transports().Items() {
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("id", t.IdValue())
+            d.Set("name", t.DisplayName())
+            d.Set("builtin", t.Builtin())
+            d.Set("people", t.People().Size())
+            out.Add(d.Clone())
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn Send(self, person String, kind String, title String, payload String, text String) Result<bool, values.Fault> {
+        if !self.EnabledKept() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.DISABLED", "collaboration is turned off"))
+        }
+        if !CollabValidKind(kind) {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", "invalid kind"))
+        }
+        const p = self.FindPerson(person)
+        if p.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_PERSON", "this person is not reachable"))
+        }
+        if !p.Full() {
+            var local Option<String> = .None
+            var result String = ""
+            const outcome = self.TransportFor(person, &result)
+            local = .Some(strings.Copy(result))
+            const t = outcome.Clone()
+            var body = strings.Copy(text) if text != "" else strings.Copy(title)
+            if title != "" && text != "" && !strings.StartsWith(text, title) {
+                body = title + "\n\n" + text
+            }
+            if t.IsNull() || !t.SendText(cells.OrEmpty(local), body) {
+                return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_PERSON", "this person is not reachable"))
+            }
+            self.Remember(false, person, kind, title, true)
+            return .Ok(true)
+        }
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "send")
+        m.SetStringMember("kind", kind)
+        m.SetStringMember("title", title)
+        m.SetStringMember("payload", payload)
+        m.SetStringMember("text", text)
+        discard self.PostMessage(person, m, true)
+        if kind != "Message" {
+            self.Remember(false, person, kind, title, true)
+        }
+        .Ok(true)
+    }
+
+    fn Share(self, person String, kind String, title String, snapshot String, role String, sender String) Result<String, values.Fault> {
+        if !self.EnabledKept() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.DISABLED", "collaboration is turned off"))
+        }
+        if !CollabValidKind(kind) {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", "invalid kind"))
+        }
+        const s = NewCollabSession()
+        s.SetIdValue(values.NewUuid())
+        s.SetKind(strings.Copy(kind))
+        s.SetTitle(strings.Copy(title))
+        s.SetRole("view" if role == "view" else "edit")
+        s.SetHost("")
+        s.SetHostName(self.Service().Name())
+        s.SetSnapshot(strings.Copy(snapshot))
+        s.SetAppBus(sender.Clone())
+        self.Sessions().Set(s.IdValue(), s.Clone())
+        if person != "" {
+            var failure Option<values.Fault> = .None
+            while true {
+                const done = self.Invite(s.IdValue(), person) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("Singularity.Nearby.CollabError") {
+                        const e = raised.Clone()
+                        discard self.Sessions().Unset(s.IdValue())
+                        return .Err(e.Clone())
+                    } else {
+                        return .Err(raised.Clone())
+                    }
+                }
+                None: {}
+            }
+        }
+        self.ScheduleSave()
+        self.EmitSessionsChanged()
+        return .Ok(s.IdValue())
+    }
+
+    fn Invite(self, session String, person String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() || !s.Hosting() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        const p = self.FindPerson(person)
+        if !p.IsNull() && !p.Full() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_PERSON", "this person cannot join a session"))
+        }
+        var local Option<String> = .None
+        var holds = p.IsNull()
+        if holds {
+            var result String = ""
+            const outcome = self.TransportFor(person, &result)
+            local = .Some(strings.Copy(result))
+            holds = outcome.IsNull()
+        }
+        if holds {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_PERSON", "unknown person"))
+        }
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "invite")
+        m.SetStringMember("session", s.IdValue())
+        m.SetStringMember("kind", s.Kind())
+        m.SetStringMember("title", s.Title())
+        m.SetStringMember("role", s.Role())
+        m.SetStringMember("host", self.Service().Name())
+        if !s.Pending().Contains(person) {
+            s.Pending().Add(strings.Copy(person))
+        }
+        discard self.PostMessage(person, m, true)
+        self.Remember(false, person, s.Kind(), s.Title(), true)
+        .Ok(true)
+    }
+
+    fn UpdateSnapshot(self, session String, snapshot String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() || !s.Hosting() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        s.SetSnapshot(strings.Copy(snapshot))
+        s.Log().Clear()
+        .Ok(true)
+    }
+
+    fn Post(self, session String, data String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        if s.Role() == "view" && !s.Hosting() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", "this session is read only"))
+        }
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "op")
+        m.SetStringMember("session", s.IdValue())
+        m.SetStringMember("data", data)
+        m.SetStringMember("by", self.Service().Name())
+        s.Remember(data)
+        self.ScheduleSave()
+        if s.Hosting() {
+            s.Log().Add(strings.Copy(data))
+            while s.Log().Size() > CollabMaxLog() {
+                discard s.Log().RemoveAt(0)
+            }
+            for peer in s.Peers().Keys().Items() {
+                discard self.PostMessage(peer, m, true)
+            }
+        } else {
+            discard self.PostMessage(s.Host(), m, true)
+        }
+        .Ok(true)
+    }
+
+    fn Whisper(self, session String, data String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        if cells.Length(data) > CollabMaxWhisper() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", "message too large"))
+        }
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "w")
+        m.SetStringMember("session", s.IdValue())
+        m.SetStringMember("data", data)
+        m.SetStringMember("by", self.Service().Name())
+        if s.Hosting() {
+            for peer in s.Peers().Keys().Items() {
+                discard self.PostMessage(peer, m, false)
+            }
+        } else {
+            discard self.PostMessage(s.Host(), m, false)
+        }
+        .Ok(true)
+    }
+
+    fn Leave(self, session String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "end" if s.Hosting() else "leave")
+        m.SetStringMember("session", s.IdValue())
+        if s.Hosting() {
+            for peer in s.Peers().Keys().Items() {
+                discard self.PostMessage(peer, m, true)
+            }
+            for peer2 in s.Pending().Items() {
+                discard self.PostMessage(peer2, m, false)
+            }
+            for peer3 in s.Peers().Keys().Items() {
+                self.ReleaseLink(peer3)
+            }
+            for peer4 in s.Pending().Items() {
+                self.ReleaseLink(peer4)
+            }
+            self.Net().ForgetSession(s.IdValue())
+        } else {
+            discard self.PostMessage(s.Host(), m, true)
+            self.ReleaseLink(s.Host())
+        }
+        discard self.Sessions().Unset(session)
+        self.ScheduleSave()
+        self.EmitEnded(session)
+        self.EmitSessionsChanged()
+        .Ok(true)
+    }
+
+    fn ReleaseLink(self, person String) void {
+        if !strings.StartsWith(person, "net:") return
+        const local = cells.Substring(person, 4, -1)
+        discard self.Queue().Unset(person)
+        const owner = self.Clone()
+        const local2 = strings.Copy(local)
+        discard sit.AddTimeoutSeconds(0, 3, fn() bool capture($owner, $local2) {
+            owner.Net().ForgetPerson(local2)
+            return false
+        })
+    }
+
+    fn CreateLink(self, session String) Result<String, values.Fault> {
+        if !self.EnabledKept() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.DISABLED", "collaboration is turned off"))
+        }
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() || !s.Hosting() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Net().CreateLink(s.IdValue(), s.Title()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return .Ok(strings.Copy(got))
+        }
+        match failure {
+            Some(e): {
+                return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", e.Message))
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn JoinLink(self, link String) Result<bool, values.Fault> {
+        if !self.EnabledKept() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.DISABLED", "collaboration is turned off"))
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Net().JoinLink(link) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", e.Message))
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn OpenLink(self, link String) Result<bool, values.Fault> {
+        var text = cells.Strip(link)
+        if strings.StartsWith(text, "sinty-join:") {
+            text = cells.Substring(text, 11, -1)
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.JoinLink(text) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            self.Service().CollabNotify(i18n.TrIn("singularity-nearby", "Invitation Opened"), i18n.TrIn("singularity-nearby", "Waiting for the host to let you in."))
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Nearby.CollabError") {
+                    const e = raised.Clone()
+                    self.Service().CollabNotify(i18n.TrIn("singularity-nearby", "Can't Open the Invitation"), e.Message)
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn ListLinks(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for peer in self.Net().All().Items() {
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("id", peer.IdValue())
+            d.Set("hosting", peer.Hosting())
+            d.Set("session", peer.Session())
+            d.Set("title", peer.Title())
+            d.Set("name", peer.Name())
+            d.Set("used", peer.Pin() != "")
+            d.Set("connected", peer.Open())
+            d.Set("relay", peer.Relay())
+            if peer.Hosting() && peer.Pin() == "" {
+                d.Set("link", InternetTransportLinkFor(peer.Relay(), peer.Code()))
+            }
+            out.Add(d.Clone())
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn RemoveLink(self, id String) Result<bool, values.Fault> {
+        self.Net().ForgetPerson(id)
+        .Ok(true)
+    }
+
+    fn RemovePerson(self, session String, person String) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() || !s.Hosting() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        if !s.Peers().Has(person) return .Ok(true)
+        const name = s.Peers().Get(person)
+        discard s.Peers().Unset(person)
+        const m = jsondoc.NewObject()
+        m.SetStringMember("t", "end")
+        m.SetStringMember("session", s.IdValue())
+        discard self.PostMessage(person, m, true)
+        self.ReleaseLink(person)
+        self.ScheduleSave()
+        self.EmitLeft(session, person, cells.OrEmpty(name))
+        self.EmitSessionsChanged()
+        .Ok(true)
+    }
+
+    fn ListSessions(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for s in self.Sessions().Values().Items() {
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("id", s.IdValue())
+            d.Set("kind", s.Kind())
+            d.Set("title", s.Title())
+            d.Set("role", s.Role())
+            d.Set("hosting", s.Hosting())
+            d.Set("host-name", self.Service().Name() if s.Hosting() else s.HostName())
+            var names = cells.Texts()
+            var ids = cells.Texts()
+            const table = s.Peers()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                ids.Add(strings.Copy(key))
+                names.Add(strings.Copy(entry))
+            }
+            d.Set("people", names.Clone())
+            d.Set("people-ids", ids.Clone())
+            d.Set("reachable", s.Hosting() || !self.FindPerson(s.Host()).IsNull())
+            out.Add(d.Clone())
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn History(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for i in range(self.LogHistory().Size() - 1, 0 - 1, -1) {
+            const o = self.LogHistory().At(i)
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("time", o.GetIntMemberWithDefault("time", 0))
+            d.Set("incoming", o.GetBooleanMemberWithDefault("incoming", false))
+            d.Set("name", o.GetStringMemberWithDefault("name", ""))
+            d.Set("kind", o.GetStringMemberWithDefault("kind", ""))
+            d.Set("title", o.GetStringMemberWithDefault("title", ""))
+            d.Set("accepted", o.GetBooleanMemberWithDefault("accepted", true))
+            out.Add(d.Clone())
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn Replay(self, session String, &snapshot String, &ops cells.List<String>) Result<bool, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        snapshot = s.Snapshot()
+        ops = s.JournalValue().Copy()
+        .Ok(true)
+    }
+
+    fn GetSnapshot(self, session String) Result<String, values.Fault> {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(session), NoCollabSession())
+        if s.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.NO_SESSION", "no such session"))
+        }
+        return .Ok(s.Snapshot())
+    }
+
+    fn ListOffers(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var out = cells.Handles<cells.Map<String, appcore.Variant>>()
+        const table = self.Offers()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("id", strings.Copy(key))
+            d.Set("name", entry.GetStringMemberWithDefault("fromName", ""))
+            d.Set("kind", entry.GetStringMemberWithDefault("kind", ""))
+            d.Set("title", entry.GetStringMemberWithDefault("title", ""))
+            d.Set("invite", entry.GetStringMemberWithDefault("t", "") == "invite")
+            out.Add(d.Clone())
+        }
+        return .Ok(out.Copy())
+    }
+
+    fn Accept(self, offer String) Result<bool, values.Fault> {
+        const done = self.AnswerOffer(offer, true) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn Decline(self, offer String) Result<bool, values.Fault> {
+        const done = self.AnswerOffer(offer, false) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn Remember(self, incoming bool, person String, kind String, title String, accepted bool) void {
+        const o = jsondoc.NewObject()
+        o.SetIntMember("time", values.RealMicros() / 1000000)
+        o.SetBooleanMember("incoming", incoming)
+        o.SetStringMember("name", self.PersonName(person))
+        o.SetStringMember("kind", kind)
+        o.SetStringMember("title", title)
+        o.SetBooleanMember("accepted", accepted)
+        self.LogHistory().Add(o.Clone())
+        while self.LogHistory().Size() > CollabMaxHistory() {
+            discard self.LogHistory().RemoveAt(0)
+        }
+        self.ScheduleSave()
+    }
+
+    fn OnMessage(self, person String, m jsondoc.Object) void {
+        if !self.EnabledKept() return
+        const t = m.GetStringMemberWithDefault("t", "")
+        const sid = m.GetStringMemberWithDefault("session", "")
+        if t == "send" || t == "invite" {
+            self.Offer(person, m)
+        }
+        if t == "answer" {
+            self.OnAnswer(person, sid, m.GetBooleanMemberWithDefault("accept", false))
+        }
+        if t == "welcome" {
+            self.OnWelcome(person, m)
+        }
+        if t == "op" {
+            self.OnOp(person, sid, m)
+        }
+        if t == "w" {
+            self.OnWhisper(person, sid, m)
+        }
+        if t == "leave" {
+            const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+            if !s.IsNull() && s.Hosting() && s.Peers().Has(person) {
+                const name = s.Peers().Get(person)
+                discard s.Peers().Unset(person)
+                self.ScheduleSave()
+                self.EmitLeft(sid, person, cells.OrEmpty(name))
+                self.EmitSessionsChanged()
+            }
+        }
+        if t == "end" {
+            const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+            if !s.IsNull() && !s.Hosting() && s.Host() == person {
+                discard self.Sessions().Unset(sid)
+                self.ScheduleSave()
+                self.EmitEnded(sid)
+                self.EmitSessionsChanged()
+                self.ReleaseLink(person)
+                self.Service().CollabNotify(i18n.TrIn("singularity-nearby", "Collaboration Ended"), i18n.Fill2(i18n.TrIn("singularity-nearby", "%s stopped sharing %s"), s.HostName(), CollabQuoted(s.Title())))
+            }
+        }
+    }
+
+    fn Offer(self, person String, m jsondoc.Object) void {
+        const kind = m.GetStringMemberWithDefault("kind", "")
+        if !CollabValidKind(kind) return
+        var bus Option<String> = .None
+        var path Option<String> = .None
+        const title = m.GetStringMemberWithDefault("title", "")
+        const invite = m.GetStringMemberWithDefault("t", "") == "invite"
+        const name = self.PersonName(person)
+        var result String = ""
+        var result2 String = ""
+        const outcome = CollabCapability(CollabTargetInterface(kind), &result, &result2)
+        bus = .Some(strings.Copy(result))
+        path = .Some(strings.Copy(result2))
+        if !outcome {
+            if invite {
+                self.ReplyAnswer(person, m.GetStringMemberWithDefault("session", ""), false)
+            }
+            self.Remember(true, person, kind, title, false)
+            self.Service().CollabNotify(i18n.TrIn("singularity-nearby", "Could Not Receive"), i18n.Fill2(i18n.TrIn("singularity-nearby", "%s sent you %s, but no installed app can open it."), name, CollabKindLabel(kind)))
+            return
+        }
+        if kind == "Message" && !invite {
+            self.CallApp(cells.OrEmpty(bus), cells.OrEmpty(path), CollabTargetInterface(kind), "Receive", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(person), appcore.VariantString(m.GetStringMemberWithDefault("payload", "")), appcore.VariantString(name)])))
+            return
+        }
+        const id = values.NewUuid()
+        m.SetStringMember("from", person)
+        m.SetStringMember("fromName", name)
+        self.Offers().Set(strings.Copy(id), m.Clone())
+        self.EmitOffered(id, name, kind, title, invite)
+        const summary = i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Invites You to Work Together"), name) if invite else i18n.Fill2(i18n.TrIn("singularity-nearby", "%s Sent You %s"), name, CollabKindLabel(kind))
+        const body = (i18n.Fill1(i18n.TrIn("singularity-nearby", "View %s as it changes"), CollabQuoted(title)) if m.GetStringMemberWithDefault("role", "edit") == "view" else i18n.Fill1(i18n.TrIn("singularity-nearby", "Edit %s together"), CollabQuoted(title))) if invite else CollabQuoted(title)
+        const owner = self.Clone()
+        const id2 = strings.Copy(id)
+        self.Service().CollabAsk(summary, body, NewNotificationAction(fn(actionValue String) void capture($owner, $id2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const done = owner.AnswerOffer(id2, actionValue == "accept") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("collab: " + e.Message)
+                }
+                None: {}
+            }
+        }))
+    }
+
+    fn ReplyAnswer(self, person String, session String, accepted bool) void {
+        const a = jsondoc.NewObject()
+        a.SetStringMember("t", "answer")
+        a.SetStringMember("session", session)
+        a.SetBooleanMember("accept", accepted)
+        a.SetStringMember("name", self.Service().Name())
+        discard self.PostMessage(person, a, true)
+    }
+
+    fn AnswerOffer(self, offerId String, accepted bool) Result<bool, values.Fault> {
+        const m = values.ValueOr<jsondoc.Object>(self.Offers().Get(offerId), jsondoc.NoObject())
+        if m.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.CollabError.INVALID", "this request is no longer pending"))
+        }
+        discard self.Offers().Unset(offerId)
+        self.EmitOfferClosed(offerId)
+        const person = m.GetStringMemberWithDefault("from", "")
+        const kind = m.GetStringMemberWithDefault("kind", "")
+        const title = m.GetStringMemberWithDefault("title", "")
+        const invite = m.GetStringMemberWithDefault("t", "") == "invite"
+        self.Remember(true, person, kind, title, accepted)
+        if invite {
+            const sid = m.GetStringMemberWithDefault("session", "")
+            self.ReplyAnswer(person, sid, accepted)
+            if !accepted return .Ok(true)
+            const s = NewCollabSession()
+            s.SetIdValue(strings.Copy(sid))
+            s.SetKind(strings.Copy(kind))
+            s.SetTitle(strings.Copy(title))
+            s.SetRole(m.GetStringMemberWithDefault("role", "edit"))
+            s.SetHost(strings.Copy(person))
+            s.SetHostName(self.PersonName(person))
+            self.Sessions().Set(strings.Copy(sid), s.Clone())
+            self.ScheduleSave()
+            self.EmitSessionsChanged()
+            return .Ok(true)
+        }
+        if !accepted return .Ok(true)
+        var bus Option<String> = .None
+        var path Option<String> = .None
+        var result String = ""
+        var result2 String = ""
+        const outcome = CollabCapability(CollabTargetInterface(kind), &result, &result2)
+        bus = .Some(strings.Copy(result))
+        path = .Some(strings.Copy(result2))
+        if !outcome return .Ok(true)
+        self.CallApp(cells.OrEmpty(bus), cells.OrEmpty(path), CollabTargetInterface(kind), "Receive", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(title), appcore.VariantString(m.GetStringMemberWithDefault("payload", "")), appcore.VariantString(self.PersonName(person))])))
+        .Ok(true)
+    }
+
+    fn CallApp(self, bus String, path String, iface String, method String, args appcore.Variant) void {
+        const bus3 = strings.Copy(bus)
+        const path3 = strings.Copy(path)
+        const iface3 = strings.Copy(iface)
+        const method3 = strings.Copy(method)
+        const args3 = args.Clone()
+        fibers.Start(fn() void capture($bus3, $path3, $iface3, $method3, $args3) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = ConnectBus(false)
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const conn = got.Clone()
+                const conn2 = conn.Clone()
+                const bus2 = strings.Copy(bus3)
+                const path2 = strings.Copy(path3)
+                const iface2 = strings.Copy(iface3)
+                const method2 = strings.Copy(method3)
+                const args2 = args3.Clone()
+                fibers.Start(fn() void capture($conn2, $bus2, $path2, $iface2, $method2, $args2) {
+                    var failure2 Option<values.Fault> = .None
+                    while true {
+                        const outcome2 = conn2.Call(bus2, path2, iface2, method2, args2, "", 60000)
+                        const got2 = outcome2 else fault {
+                            failure2 = .Some(fault)
+                            break
+                        }
+                        discard got2
+                        break
+                    }
+                    match failure2 {
+                        Some(e): {
+                            values.Warn("collab: " + iface2 + "." + method2 + ": " + e.Message)
+                        }
+                        None: {}
+                    }
+                })
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("collab: " + e.Message)
+                }
+                None: {}
+            }
+        })
+    }
+
+    fn OnAnswer(self, person String, sid String, accepted bool) void {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+        if s.IsNull() || !s.Hosting() return
+        if !s.Pending().Remove(person) return
+        self.ScheduleSave()
+        const name = self.PersonName(person)
+        self.EmitAnswered(sid, name, accepted)
+        if !accepted {
+            self.Service().CollabNotify(i18n.TrIn("singularity-nearby", "Invitation Declined"), i18n.Fill2(i18n.TrIn("singularity-nearby", "%s declined to join %s"), name, CollabQuoted(s.Title())))
+            return
+        }
+        s.Peers().Set(strings.Copy(person), strings.Copy(name))
+        const w = jsondoc.NewObject()
+        w.SetStringMember("t", "welcome")
+        w.SetStringMember("session", sid)
+        w.SetStringMember("snapshot", s.Snapshot())
+        const ops = jsondoc.NewArray()
+        for op in s.Log().Items() {
+            ops.AddStringElement(op)
+        }
+        w.SetArrayMember("ops", ops)
+        const people = jsondoc.NewObject()
+        people.SetStringMember("", self.Service().Name())
+        const table = s.Peers()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if key != person {
+                people.SetStringMember(key, entry)
+            }
+        }
+        w.SetObjectMember("people", people)
+        discard self.PostMessage(person, w, true)
+        self.ScheduleSave()
+        self.EmitJoined(sid, person, name)
+        self.EmitSessionsChanged()
+    }
+
+    fn OnWelcome(self, person String, m jsondoc.Object) void {
+        const sid = m.GetStringMemberWithDefault("session", "")
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+        if s.IsNull() || s.Hosting() || s.Host() != person return
+        s.SetSnapshot(m.GetStringMemberWithDefault("snapshot", ""))
+        if m.HasMember("people") {
+            const people = m.GetObjectMember("people")
+            for k in people.GetMembers().Items() {
+                if k != "" {
+                    s.Peers().Set(strings.Copy(k), people.GetStringMember(k))
+                }
+            }
+        }
+        var bus Option<String> = .None
+        var path Option<String> = .None
+        var result String = ""
+        var result2 String = ""
+        const outcome = CollabCapability(CollabTargetInterface(s.Kind()), &result, &result2)
+        bus = .Some(strings.Copy(result))
+        path = .Some(strings.Copy(result2))
+        if !outcome return
+        self.CallApp(cells.OrEmpty(bus), cells.OrEmpty(path), CollabTargetInterface(s.Kind()), "Join", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(sid), appcore.VariantString(s.Title()), appcore.VariantString(s.Snapshot()), appcore.VariantString(s.Role()), appcore.VariantString(s.HostName())])))
+        if m.HasMember("ops") {
+            const ops = m.GetArrayMember("ops")
+            const n = ops.GetLength()
+            var i u32 = 0
+            while i < n {
+                s.Remember(ops.GetStringElement(i))
+                i = values.AddU32(i, 1)
+            }
+            self.ScheduleSave()
+            const owner = self.Clone()
+            const sid2 = strings.Copy(sid)
+            const s2 = s.Clone()
+            const ops2 = ops.Clone()
+            discard sit.AddTimeout(0, 1500, fn() bool capture(n, $owner, $sid2, $s2, $ops2) {
+                var i2 u32 = 0
+                while i2 < n {
+                    owner.EmitReceived(sid2, s2.HostName(), ops2.GetStringElement(i2))
+                    i2 = values.AddU32(i2, 1)
+                }
+                return false
+            })
+        }
+        self.EmitSessionsChanged()
+    }
+
+    fn OnOp(self, person String, sid String, op jsondoc.Object) void {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+        if s.IsNull() return
+        const data = op.GetStringMemberWithDefault("data", "")
+        var author Option<String> = .None
+        if s.Hosting() {
+            if !s.Peers().Has(person) return
+            if s.Role() == "view" return
+            author = s.Peers().Get(person)
+            s.Remember(data)
+            self.ScheduleSave()
+            s.Log().Add(strings.Copy(data))
+            while s.Log().Size() > CollabMaxLog() {
+                discard s.Log().RemoveAt(0)
+            }
+            const m = jsondoc.NewObject()
+            m.SetStringMember("t", "op")
+            m.SetStringMember("session", sid)
+            m.SetStringMember("data", data)
+            m.SetStringMember("by", cells.OrEmpty(author))
+            for peer in s.Peers().Keys().Items() {
+                if peer != person {
+                    discard self.PostMessage(peer, m, true)
+                }
+            }
+        } else {
+            if s.Host() != person return
+            author = .Some(op.GetStringMemberWithDefault("by", s.HostName()))
+            s.Remember(data)
+            self.ScheduleSave()
+        }
+        self.EmitReceived(sid, cells.OrEmpty(author), data)
+    }
+
+    fn OnWhisper(self, person String, sid String, w jsondoc.Object) void {
+        const s = values.ValueOr<CollabSession>(self.Sessions().Get(sid), NoCollabSession())
+        if s.IsNull() return
+        const data = w.GetStringMemberWithDefault("data", "")
+        if cells.Length(data) > CollabMaxWhisper() return
+        var author Option<String> = .None
+        if s.Hosting() {
+            if !s.Peers().Has(person) return
+            author = s.Peers().Get(person)
+            const m = jsondoc.NewObject()
+            m.SetStringMember("t", "w")
+            m.SetStringMember("session", sid)
+            m.SetStringMember("data", data)
+            m.SetStringMember("by", cells.OrEmpty(author))
+            for peer in s.Peers().Keys().Items() {
+                if peer != person {
+                    discard self.PostMessage(peer, m, false)
+                }
+            }
+        } else {
+            if s.Host() != person return
+            author = .Some(w.GetStringMemberWithDefault("by", s.HostName()))
+        }
+        self.EmitReceived(sid, cells.OrEmpty(author), data)
+    }
+
+    fn Load(self) void {
+        if !values.FileExists(self.StatePath()) return
+        var failure Option<values.Fault> = .None
+        while true {
+            var text Option<String> = .None
+            const got = values.ReadFile(self.StatePath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            const root = CollabDecode(cells.OrEmpty(text))
+            if root.IsNull() return
+            self.SetEnabledKept(root.GetBooleanMemberWithDefault("enabled", true))
+            if root.HasMember("sessions") {
+                const owner = self.Clone()
+                root.GetArrayMember("sessions").ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($owner) {
+                    if node.GetNodeType() != jsondoc.NodeType.Object return
+                    const s = CollabSessionFromJson(node.GetObject())
+                    if s.IdValue() != "" {
+                        owner.Sessions().Set(s.IdValue(), s.Clone())
+                    }
+                })
+            }
+            if root.HasMember("queue") {
+                const q = root.GetObjectMember("queue")
+                for person in q.GetMembers().Items() {
+                    const list = cells.Texts()
+                    const list2 = list.Clone()
+                    q.GetArrayMember(person).ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($list2) {
+                        list2.Add(cells.OrEmpty(node.GetString()))
+                    })
+                    self.Queue().Set(strings.Copy(person), list.Clone())
+                }
+            }
+            if root.HasMember("history") {
+                const owner = self.Clone()
+                root.GetArrayMember("history").ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($owner) {
+                    if node.GetNodeType() == jsondoc.NodeType.Object {
+                        owner.LogHistory().Add(node.GetObject())
+                    }
+                })
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("collab: cannot read " + self.StatePath() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn ScheduleSave(self) void {
+        if self.SaveId() != 0 return
+        const owner = self.Clone()
+        self.SetSaveId(sit.AddTimeout(0, 500, fn() bool capture($owner) {
+            owner.SetSaveId(0)
+            owner.SaveNow()
+            return false
+        }))
+    }
+
+    fn SaveNow(self) void {
+        const root = jsondoc.NewObject()
+        root.SetBooleanMember("enabled", self.EnabledKept())
+        const arr = jsondoc.NewArray()
+        for s in self.Sessions().Values().Items() {
+            arr.AddObjectElement(s.ToJson())
+        }
+        root.SetArrayMember("sessions", arr)
+        const q = jsondoc.NewObject()
+        const table = self.Queue()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const list = jsondoc.NewArray()
+            for text in entry.Items() {
+                list.AddStringElement(text)
+            }
+            q.SetArrayMember(key, list)
+        }
+        root.SetObjectMember("queue", q)
+        const h = jsondoc.NewArray()
+        for o in self.LogHistory().Items() {
+            h.AddObjectElement(o)
+        }
+        root.SetArrayMember("history", h)
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = values.WriteFile(self.StatePath(), values.OctetsOfText(CollabEncode(root))) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            discard gio.Chmod(self.StatePath(), 384)
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("collab: cannot save " + self.StatePath() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoCollab() Collab { Collab { cell = cells.NullCell<collabData>() } }
+
+fn collabFields() collabData {
+
+    collabData {
+        serviceValue = NoService().Weak()
+        statePath = ""
+        transports = cells.Handles<CollabTransport>()
+        sessions = cells.TextMap<CollabSession>(fn(value CollabSession) CollabSession { value.Clone() })
+        queue = cells.TextMap<cells.List<String>>(fn(value cells.List<String>) cells.List<String> { value.Clone() })
+        logHistory = cells.NewList<jsondoc.Object>(fn(value jsondoc.Object) jsondoc.Object { value.Clone() }, fn(left jsondoc.Object, right jsondoc.Object) bool { false })
+        offers = cells.TextMap<jsondoc.Object>(fn(value jsondoc.Object) jsondoc.Object { value.Clone() })
+        enabled = true
+        saveId = 0
+        lan = NoLanTransport()
+        net = NoInternetTransport()
+        peopleChangedEvent = cells.NewSignal<bool>()
+        sessionsChangedEvent = cells.NewSignal<bool>()
+        receivedEvent = cells.NewSignal<collabReceived>()
+        joinedEvent = cells.NewSignal<collabJoined>()
+        leftEvent = cells.NewSignal<collabLeft>()
+        endedEvent = cells.NewSignal<String>()
+        answeredEvent = cells.NewSignal<collabAnswered>()
+        offeredEvent = cells.NewSignal<collabOffered>()
+        offerClosedEvent = cells.NewSignal<String>()
+        linksChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshCollab() Collab {
+
+    Collab { cell = cells.NewCell(collabFields()) }
+}
+
+fn NewCollab(serviceValue Service, dir String) Collab {
+    const made = freshCollab()
+    made.SetService(serviceValue.Clone())
+    made.SetStatePath(values.JoinPath([strings.Copy(dir), "collab.json"]))
+    made.SetLan(NewLanTransport(serviceValue))
+    made.AddTransport(made.Lan().base)
+    made.SetNet(NewInternetTransport(serviceValue, dir))
+    made.AddTransport(made.Net().base)
+    const owner = made.Clone()
+    discard made.Net().OnLinksChanged(fn() void capture($owner) {
+        owner.EmitLinksChanged()
+    })
+    const owner2 = made.Clone()
+    discard made.Net().OnAdmitted(fn(person String, sid String) void capture($owner2) {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = owner2.Invite(sid, "net:" + person) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("collab: " + e.Message)
+            }
+            None: {}
+        }
+    })
+    made.Load()
+    made.LoadProviders()
+    const owner3 = made.Clone()
+    discard sit.AddTimeoutSeconds(0, 5, fn() bool capture($owner3) {
+        for person in owner3.Queue().Keys().Copy().Items() {
+            if !owner3.FindPerson(person).IsNull() {
+                owner3.Flush(person)
+            }
+        }
+        return true
+    })
+    made
+}
+
+fn CollabProviderInterface() String { "dev.sinty.CollabProvider1" }
+
+fn CollabMaxLog() i32 { 20000 }
+
+fn CollabMaxQueue() i32 { 5000 }
+
+fn CollabMaxHistory() i32 { 100 }
+
+fn CollabMaxWhisper() i32 { 4 * 1024 * 1024 }
+
+fn CollabEncode(o jsondoc.Object) String {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    return jsondoc.ToString(node, false)
+}
+
+fn CollabDecode(text String) jsondoc.Object {
+    if text == "" return jsondoc.NoObject()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = jsondoc.FromText(text) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const node = got.Clone()
+        return node.GetObject() if !node.IsNull() && node.GetNodeType() == jsondoc.NodeType.Object else jsondoc.NoObject()
+    }
+    match failure {
+        Some(e): {
+            return jsondoc.NoObject()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn CollabValidKind(kind String) bool {
+    if cells.Length(kind) == 0 || cells.Length(kind) > 32 return false
+    for i in range(0, cells.Length(kind), 1) {
+        const c = cells.ByteAt(kind, i)
+        if !cells.IsLetter(values.UintOfI8(values.SmallOfU8(c))) return false
+    }
+    return values.IsUpper(values.UintOfI8(values.SmallOfU8(cells.ByteAt(kind, 0))))
+}
+
+fn CollabCapabilityDirs() cells.List<String> {
+    var dirs = cells.TextsOf([values.JoinPath([values.UserDataDirectory(), "singularity", "capabilities"])])
+    for d in values.SystemDataDirectories().Items() {
+        dirs.Add(values.JoinPath([strings.Copy(d), "singularity", "capabilities"]))
+    }
+    return dirs.Copy()
+}
+
+fn CollabCapabilityFiles() cells.List<platform.KeyFile> {
+    var files = cells.NewList<platform.KeyFile>(fn(value platform.KeyFile) platform.KeyFile { value.Clone() }, fn(left platform.KeyFile, right platform.KeyFile) bool { false })
+    const seen = cells.TextSet()
+    for dir in CollabCapabilityDirs().Items() {
+        const handle = values.OpenFolder(dir) else { continue }
+        var name Option<String> = .None
+        while true {
+            name = handle.ReadName()
+            if !(!name.IsNone()) break
+            if !strings.EndsWith(cells.OrEmpty(name), ".ini") || seen.Has(cells.OrEmpty(name)) continue
+            discard seen.Add(cells.OrEmpty(name))
+            const kf = platform.NewKeyFile()
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got = kf.LoadFromFile(values.JoinPath([strings.Copy(dir), cells.OrEmpty(name)]), 0) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    continue
+                }
+                None: {}
+            }
+            files.Add(kf.Clone())
+        }
+    }
+    return files.Copy()
+}
+
+fn CollabCapability(iface String, &busName String, &objectPath String) bool {
+    busName = ""
+    objectPath = ""
+    for kf in CollabCapabilityFiles().Items() {
+        var failure Option<values.Fault> = .None
+        var failureContinue = false
+        while true {
+            const got = kf.GetString("Capability", "Interface") else fault {
+                failure = .Some(fault)
+                break
+            }
+            if got != iface {
+                failureContinue = true
+                break
+            }
+            const got2 = kf.GetString("Capability", "BusName") else fault {
+                failure = .Some(fault)
+                break
+            }
+            busName = strings.Copy(got2)
+            const got3 = kf.GetString("Capability", "ObjectPath") else fault {
+                failure = .Some(fault)
+                break
+            }
+            objectPath = strings.Copy(got3)
+            return strings.Copy(busName) != "" && strings.Copy(objectPath) != ""
+        }
+        if failureContinue {
+            continue
+        }
+        match failure {
+            Some(e): {
+                continue
+            }
+            None: {}
+        }
+    }
+    return false
+}
+
+fn CollabTargetInterface(kind String) String {
+    return "dev.sinty.Collab." + kind + "1"
+}
+
+fn CollabQuoted(title String) String {
+    return "\"" + title + "\""
+}
+
+fn CollabKindLabel(kind String) String {
+    if kind == "Note" return i18n.TrIn("singularity-nearby", "a note")
+    if kind == "Task" return i18n.TrIn("singularity-nearby", "a task")
+    if kind == "TaskList" return i18n.TrIn("singularity-nearby", "a task list")
+    if kind == "Event" return i18n.TrIn("singularity-nearby", "an event")
+    if kind == "Color" return i18n.TrIn("singularity-nearby", "a color")
+    if kind == "Sheet" return i18n.TrIn("singularity-nearby", "a spreadsheet")
+    if kind == "Document" return i18n.TrIn("singularity-nearby", "a document")
+    if kind == "Presentation" return i18n.TrIn("singularity-nearby", "a presentation")
+    if kind == "Drawing" return i18n.TrIn("singularity-nearby", "a drawing")
+    if kind == "Database" return i18n.TrIn("singularity-nearby", "a database")
+    if kind == "Formula" return i18n.TrIn("singularity-nearby", "a formula")
+    if kind == "Publication" return i18n.TrIn("singularity-nearby", "a publication")
+    if kind == "Message" return i18n.TrIn("singularity-nearby", "a message")
+    if kind == "Code" return i18n.TrIn("singularity-nearby", "some code")
+    if kind == "Mail" return i18n.TrIn("singularity-nearby", "an email")
+    if kind == "Page" return i18n.TrIn("singularity-nearby", "a web page")
+    if kind == "Folder" return i18n.TrIn("singularity-nearby", "a folder")
+    if kind == "Pdf" return i18n.TrIn("singularity-nearby", "a PDF")
+    if kind == "Map" return i18n.TrIn("singularity-nearby", "a trip plan")
+    if kind == "Video" return i18n.TrIn("singularity-nearby", "a video")
+    if kind == "Music" return i18n.TrIn("singularity-nearby", "some music")
+    if kind == "Contacts" return i18n.TrIn("singularity-nearby", "an address book")
+    return i18n.TrIn("singularity-nearby", "an item")
+}

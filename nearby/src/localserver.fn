@@ -1,0 +1,32 @@
+package main
+
+import sinty.cells
+import sinty.sharinghost
+
+struct localServerData {
+    server Option<sharinghost.HttpServer>
+}
+
+/// The web server other devices talk to, for several owners.
+struct LocalServer {
+    cell cells.Cell<localServerData>
+
+    fn Clone(self) LocalServer { LocalServer { cell = self.cell.Clone() } }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    /// Closes the server; a missing one is left alone.
+    fn Close(self) void {
+        if self.cell.IsNull() { return }
+        const taken = cells.Change<localServerData, Option<sharinghost.HttpServer>>(self.cell,
+            fn(&data localServerData) Option<sharinghost.HttpServer> { replace data.server with .None })
+        match taken {
+            Some(server): server.Close()
+            None: {}
+        }
+    }
+}
+
+fn NoLocalServer() LocalServer { LocalServer { cell = cells.NullCell<localServerData>() } }
+
+fn NewLocalServer($server sharinghost.HttpServer) LocalServer { LocalServer { cell = cells.NewCell(localServerData { server = .Some($server) }) } }

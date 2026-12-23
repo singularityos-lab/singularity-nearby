@@ -1,0 +1,346 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.format
+import std.text as strings
+
+struct packetData {
+    packetType String
+    id i64
+    body jsondoc.Object
+    payloadSize i64
+    payloadPort i32
+}
+
+struct Packet implements cells.Handle<Packet> {
+    cell cells.Cell<packetData>
+
+    fn Clone(self) Packet { Packet { cell = self.cell.Clone() } }
+
+    fn Same(self, other Packet) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn PacketType(self) String { cells.Read(self.cell, fn(data packetData) String { strings.Copy(data.packetType) }) }
+
+    fn SetPacketType(self, value String) void { self.cell.Edit(fn(&data packetData) void capture(value) { data.packetType = strings.Copy(value) }) }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data packetData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data packetData) void capture(value) { data.id = value }) }
+
+    fn Body(self) jsondoc.Object { cells.Read(self.cell, fn(data packetData) jsondoc.Object { data.body.Clone() }) }
+
+    fn SetBody(self, value jsondoc.Object) void { self.cell.Edit(fn(&data packetData) void capture(value) { data.body = value.Clone() }) }
+
+    fn PayloadSize(self) i64 { cells.Read(self.cell, fn(data packetData) i64 { data.payloadSize }) }
+
+    fn SetPayloadSize(self, value i64) void { self.cell.Edit(fn(&data packetData) void capture(value) { data.payloadSize = value }) }
+
+    fn PayloadPort(self) i32 { cells.Read(self.cell, fn(data packetData) i32 { data.payloadPort }) }
+
+    fn SetPayloadPort(self, value i32) void { self.cell.Edit(fn(&data packetData) void capture(value) { data.payloadPort = value }) }
+
+    fn HasPayload(self) bool {
+        return self.PayloadSize() >= 0 && self.PayloadPort() > 0
+    }
+
+    fn Serialize(self) String {
+        const root = jsondoc.NewObject()
+        root.SetIntMember("id", values.RealMicros() / 1000)
+        root.SetStringMember("type", self.PacketType())
+        root.SetObjectMember("body", self.Body())
+        if self.PayloadSize() >= 0 {
+            root.SetIntMember("payloadSize", self.PayloadSize())
+            const info = jsondoc.NewObject()
+            info.SetIntMember("port", i64.From(self.PayloadPort()))
+            root.SetObjectMember("payloadTransferInfo", info)
+        }
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(root)
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        return gen.ToData() + "\n"
+    }
+
+    fn Has(self, key String) bool {
+        return self.Body().HasMember(key) && self.Body().GetMember(key).GetNodeType() != jsondoc.NodeType.Null
+    }
+
+    fn GetString(self, key String, fallback Option<String>) Option<String> {
+        if !self.Body().HasMember(key) return cells.CopyOption(fallback)
+        const node = self.Body().GetMember(key)
+        if node.GetNodeType() != jsondoc.NodeType.Value return cells.CopyOption(fallback)
+        const t = node.GetValueKind()
+        if t == jsondoc.ValueKind.Text return node.GetString()
+        if t == jsondoc.ValueKind.Int return .Some(format.I64(node.GetInt()))
+        if t == jsondoc.ValueKind.Bool {
+            return .Some("true") if node.GetBoolean() else .Some("false")
+        }
+        if t == jsondoc.ValueKind.Real return .Some(values.RealText(node.GetDouble()))
+        return cells.CopyOption(fallback)
+    }
+
+    fn GetInt(self, key String, fallback i64) i64 {
+        if !self.Body().HasMember(key) return fallback
+        const node = self.Body().GetMember(key)
+        if node.GetNodeType() != jsondoc.NodeType.Value return fallback
+        return PacketIntOf(node, fallback)
+    }
+
+    fn GetBool(self, key String, fallback bool) bool {
+        if !self.Body().HasMember(key) return fallback
+        const node = self.Body().GetMember(key)
+        if node.GetNodeType() != jsondoc.NodeType.Value return fallback
+        const t = node.GetValueKind()
+        if t == jsondoc.ValueKind.Bool return node.GetBoolean()
+        if t == jsondoc.ValueKind.Int return node.GetInt() != 0
+        if t == jsondoc.ValueKind.Text return cells.IsText(node.GetString(), "true")
+        return fallback
+    }
+
+    fn GetStrv(self, key String) cells.List<String> {
+        const result = values.NewVar<cells.List<String>>(cells.Texts(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+        if !self.Body().HasMember(key) return result.Get().Copy()
+        const node = self.Body().GetMember(key)
+        if node.GetNodeType() != jsondoc.NodeType.Array return result.Get().Copy()
+        const result2 = result.Clone()
+        node.GetArray().ForeachElement(fn(a jsondoc.Array, i u32, el jsondoc.Node) void capture($result2) {
+            if el.GetNodeType() == jsondoc.NodeType.Value && el.GetValueKind() == jsondoc.ValueKind.Text {
+                result2.Get().Add(cells.OrEmpty(el.GetString()))
+            }
+        })
+        return result.Get().Copy()
+    }
+
+    fn GetArray(self, key String) jsondoc.Array {
+        if !self.Body().HasMember(key) return jsondoc.NoArray()
+        const node = self.Body().GetMember(key)
+        return node.GetArray() if node.GetNodeType() == jsondoc.NodeType.Array else jsondoc.NoArray()
+    }
+
+    fn SetString(self, key String, valueValue String) Packet {
+        self.Body().SetStringMember(key, valueValue)
+        return self.Clone()
+    }
+
+    fn SetInt(self, key String, valueValue i64) Packet {
+        self.Body().SetIntMember(key, valueValue)
+        return self.Clone()
+    }
+
+    fn SetBool(self, key String, valueValue bool) Packet {
+        self.Body().SetBooleanMember(key, valueValue)
+        return self.Clone()
+    }
+
+    fn SetStrv(self, key String, valuesValue cells.List<String>) Packet {
+        const arr = jsondoc.NewArray()
+        for v in valuesValue.Items() {
+            arr.AddStringElement(v)
+        }
+        self.Body().SetArrayMember(key, arr)
+        return self.Clone()
+    }
+}
+
+fn NoPacket() Packet { Packet { cell = cells.NullCell<packetData>() } }
+
+fn packetFields() packetData {
+
+    packetData {
+        packetType = ""
+        id = 0
+        body = jsondoc.NoObject()
+        payloadSize = -1
+        payloadPort = 0
+    }
+}
+
+fn freshPacket() Packet {
+
+    Packet { cell = cells.NewCell(packetFields()) }
+}
+
+fn NewPacket(packetType String, body jsondoc.Object) Packet {
+    const made = freshPacket()
+    made.SetPacketType(strings.Copy(packetType))
+    const found = body.Clone()
+    made.SetBody(found.Clone() if !found.IsNull() else jsondoc.NewObject())
+    made.SetIdValue(values.RealMicros() / 1000)
+    made
+}
+
+fn PacketIdentity() String { "kdeconnect.identity" }
+
+fn PacketPair() String { "kdeconnect.pair" }
+
+fn PacketPing() String { "kdeconnect.ping" }
+
+fn PacketShare() String { "kdeconnect.share.request" }
+
+fn PacketShareUpdate() String { "kdeconnect.share.request.update" }
+
+fn PacketClipboard() String { "kdeconnect.clipboard" }
+
+fn PacketClipboardConnect() String { "kdeconnect.clipboard.connect" }
+
+fn PacketNotification() String { "kdeconnect.notification" }
+
+fn PacketNotificationRequest() String { "kdeconnect.notification.request" }
+
+fn PacketNotificationReply() String { "kdeconnect.notification.reply" }
+
+fn PacketNotificationAction() String { "kdeconnect.notification.action" }
+
+fn PacketBattery() String { "kdeconnect.battery" }
+
+fn PacketBatteryRequest() String { "kdeconnect.battery.request" }
+
+fn PacketFindmyphone() String { "kdeconnect.findmyphone.request" }
+
+fn PacketSmsMessages() String { "kdeconnect.sms.messages" }
+
+fn PacketSmsRequest() String { "kdeconnect.sms.request" }
+
+fn PacketSmsConversations() String { "kdeconnect.sms.request_conversations" }
+
+fn PacketSmsConversation() String { "kdeconnect.sms.request_conversation" }
+
+fn PacketMpris() String { "kdeconnect.mpris" }
+
+fn PacketMprisRequest() String { "kdeconnect.mpris.request" }
+
+fn PacketRuncommand() String { "kdeconnect.runcommand" }
+
+fn PacketRuncommandRequest() String { "kdeconnect.runcommand.request" }
+
+fn PacketPresence() String { "sinty.presence" }
+
+fn PacketProtocolVersion() i32 { 8 }
+
+fn PacketMaxLine() u64 { values.UlongOfI32(1024 * 1024) }
+
+fn PacketParse(line String) Result<Packet, values.Fault> {
+    if values.UlongOfI32(cells.Length(line)) > PacketMaxLine() {
+        return .Err(values.NewFault("Singularity.Nearby.PacketError.INVALID", "packet too large"))
+    }
+    const parser = jsondoc.NewParser()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = parser.LoadFromData(cells.Strip(line)) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            return .Err(values.NewFault("Singularity.Nearby.PacketError.INVALID", "not JSON: " + e.Message))
+        }
+        None: {}
+    }
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("Singularity.Nearby.PacketError.INVALID", "not an object"))
+    }
+    const obj = root.GetObject()
+    const typeNode = obj.GetMember("type")
+    if typeNode.IsNull() || typeNode.GetValueKind() != jsondoc.ValueKind.Text {
+        return .Err(values.NewFault("Singularity.Nearby.PacketError.INVALID", "missing type"))
+    }
+    const bodyNode = obj.GetMember("body")
+    if !bodyNode.IsNull() && bodyNode.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("Singularity.Nearby.PacketError.INVALID", "body is not an object"))
+    }
+    const packet = NewPacket(cells.OrEmpty(typeNode.GetString()), bodyNode.GetObject() if !bodyNode.IsNull() else jsondoc.NewObject())
+    const idNode = obj.GetMember("id")
+    if !idNode.IsNull() && idNode.GetNodeType() == jsondoc.NodeType.Value {
+        packet.SetIdValue(PacketIntOf(idNode, 0))
+    }
+    const sizeNode = obj.GetMember("payloadSize")
+    if !sizeNode.IsNull() && sizeNode.GetNodeType() == jsondoc.NodeType.Value {
+        packet.SetPayloadSize(PacketIntOf(sizeNode, -1))
+    }
+    const infoNode = obj.GetMember("payloadTransferInfo")
+    if !infoNode.IsNull() && infoNode.GetNodeType() == jsondoc.NodeType.Object {
+        const portNode = infoNode.GetObject().GetMember("port")
+        if !portNode.IsNull() && portNode.GetNodeType() == jsondoc.NodeType.Value {
+            packet.SetPayloadPort(values.IntOfI64(PacketIntOf(portNode, 0)))
+        }
+    }
+    if packet.PayloadSize() >= 0 && packet.PayloadPort() == 0 {
+        packet.SetPayloadSize(-1)
+    }
+    return .Ok(packet)
+}
+
+fn PacketIntOf(node jsondoc.Node, fallback i64) i64 {
+    const t = node.GetValueKind()
+    if t == jsondoc.ValueKind.Int return node.GetInt()
+    if t == jsondoc.ValueKind.Real return values.LongOfF64(node.GetDouble())
+    if t == jsondoc.ValueKind.Text {
+        var v i64 = 0
+        if values.TryLong(cells.OrEmpty(node.GetString()), &v) return v
+    }
+    if t == jsondoc.ValueKind.Bool {
+        return 1 if node.GetBoolean() else 0
+    }
+    return fallback
+}
+
+fn PacketValidDeviceId(id Option<String>) bool {
+    if id.IsNone() || cells.Length(cells.OrEmpty(id)) < 32 || cells.Length(cells.OrEmpty(id)) > 38 return false
+    for i in range(0, cells.Length(cells.OrEmpty(id)), 1) {
+        const c = cells.ByteAt(cells.OrEmpty(id), i)
+        if !(cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) || c == 95 || c == 45) return false
+    }
+    return true
+}
+
+fn PacketFilterName(name Option<String>) String {
+    if name.IsNone() return ""
+    const sb = cells.NewWriter()
+    var c u32 = 0
+    var i = 0
+    var count = 0
+    while cells.NextChar(cells.OrEmpty(name), &i, &c) {
+        if cells.IndexOfChar("\"',;:.!?()[]<>", c, 0) >= 0 continue
+        sb.AppendChar(c)
+        count += 1
+        if count >= 32 break
+    }
+    return cells.Strip(sb.Text())
+}
+
+fn PacketVerificationCode(localKey values.Octets, peerKey values.Octets, timestamp i64) String {
+    var a = localKey.Clone()
+    var b = peerKey.Clone()
+    if PacketCompareBytes(a, b) < 0 {
+        const t = a.Clone()
+        a = b.Clone()
+        b = t.Clone()
+    }
+    const checksum = platform.NewChecksum(platform.ChecksumType.Sha256)
+    checksum.Update(a, a.Size())
+    checksum.Update(b, b.Size())
+    const ts = format.I64(timestamp)
+    checksum.Update(values.OctetsOfText(ts), cells.Length(ts))
+    return values.Up(cells.Substring(checksum.GetString(), 0, 8))
+}
+
+fn PacketCompareBytes(a values.Octets, b values.Octets) i32 {
+    const n = numeric.MinInt(a.Size(), b.Size())
+    for i in range(0, n, 1) {
+        if i32.From(a.At(i)) != i32.From(b.At(i)) {
+            return -1 if i32.From(a.At(i)) < i32.From(b.At(i)) else 1
+        }
+    }
+    return a.Size() - b.Size()
+}

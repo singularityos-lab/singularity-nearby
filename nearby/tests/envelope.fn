@@ -1,0 +1,46 @@
+package main
+
+import sinty.values
+
+fn opens(key String, certificate String, context String, sealed values.Octets) bool {
+    match EnvelopeOpen(key, certificate, context, sealed) {
+        Ok(opened): opened.Plain.Size() >= 0
+        Err(e): e.Message == "opened"
+    }
+}
+
+fn holds(hay values.Octets, needle values.Octets) bool {
+    var from = 0
+    while from + needle.Size() <= hay.Size() {
+        if values.CompareBytes(hay, from, needle, 0, needle.Size()) == 0 { return true }
+        from += 1
+    }
+    false
+}
+
+test "only the paired receiver opens a sealed package" {
+    const laptop = CertsGenerate("laptop") else { return expect(false) }
+    const studio = CertsGenerate("studio") else { return expect(false) }
+    const other = CertsGenerate("stranger") else { return expect(false) }
+    const plain = values.OctetsOfText("Top secret draft: the quarterly numbers nobody may read")
+    const context = "sinty.app.move/laptop/studio/transfer-1"
+    const sealed = EnvelopeSeal(laptop.KeyPem, studio.CertPem, context, 1763900000, plain) else { return expect(false) }
+    expect(!holds(sealed, values.OctetsOfText("quarterly")))
+    const back = EnvelopeOpen(studio.KeyPem, laptop.CertPem, context, sealed) else { return expect(false) }
+    expect(back.Plain.Compare(plain) == 0 && back.Timestamp == 1763900000)
+    expect(!opens(other.KeyPem, laptop.CertPem, context, sealed))
+    expect(!opens(studio.KeyPem, other.CertPem, context, sealed))
+    expect(!opens(studio.KeyPem, laptop.CertPem, "sinty.app.move/laptop/studio/transfer-2", sealed))
+    expect(!opens(studio.KeyPem, laptop.CertPem, "sinty.app.move/laptop/stranger/transfer-1", sealed))
+    const forged = EnvelopeSeal(other.KeyPem, studio.CertPem, context, 1763900000, plain) else { return expect(false) }
+    expect(!opens(studio.KeyPem, laptop.CertPem, context, forged))
+    var accepted = 0
+    var index = 0
+    while index < sealed.Size() {
+        const changed = sealed.Slice(0, sealed.Size())
+        changed.Set(index, changed.At(index) ^ 1)
+        if opens(studio.KeyPem, laptop.CertPem, context, changed) { accepted += 1 }
+        index += 7
+    }
+    expect(accepted == 0)
+}

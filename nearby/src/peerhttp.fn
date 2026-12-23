@@ -1,0 +1,161 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.numeric
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+fn sendPiece() i32 { 65536 }
+
+fn longestHead() i32 { 65536 }
+
+/// The answer of another device.
+struct PeerReply {
+    Status u32
+    Body values.Octets
+}
+
+/// A request to another device, which may show a certificate it signed itself.
+struct PeerRequest {
+    Method String
+    Address String
+    /// Holds the SHA-256 the certificate must have; an empty one accepts every certificate.
+    Fingerprint String
+    Kind String
+    Seconds u32
+
+    /// Sends the request with a body read from a stream, telling the bytes that go out, and returns the answer.
+    fn SendStream(
+        self, body streams.InputStream, size i64, cancellable streams.Cancellable, wrote fn(i64) void
+    ) Result<PeerReply, values.Fault> {
+        const address = appcore.ParseUri(self.Address) else fault { return .Err(fault) }
+        const secure = address.GetScheme() == "https"
+        const host = values.Replaced(values.Replaced(cells.OrEmpty(address.GetHost()), "[", ""), "]", "")
+        const given = address.GetPort()
+        const usual = 443 if secure else 80
+        const port = given if given > 0 else usual
+        const client = streams.SocketClient { Timeout = self.Seconds }
+        const plain = client.ConnectToHost(host, values.UshortOfI32(port), cancellable) else fault { return .Err(fault) }
+        const answered = self.exchange(plain, address, host, port, body, size, cancellable, wrote)
+        discard plain.Close(streams.NoCancellable())
+        answered
+    }
+
+    fn exchange(
+        self, plain streams.IOStream, address appcore.Uri, host String, port i32, body streams.InputStream, size i64,
+        cancellable streams.Cancellable, wrote fn(i64) void
+    ) Result<PeerReply, values.Fault> {
+        plain.SetTimeout(self.Seconds)
+        var line = plain.Clone()
+        if address.GetScheme() == "https" {
+            line = streams.SecureClient(plain, host)
+            const expected = strings.Copy(self.Fingerprint)
+            line.OnAcceptCertificate(fn(peer streams.Certificate, flags i32) bool capture($expected) {
+                expected == "" || LocalSendFingerprintOf(peer) == expected
+            })
+            const agreed = line.Handshake(cancellable) else fault { return .Err(fault) }
+            discard agreed
+            if self.Fingerprint != "" && LocalSendFingerprintOf(line.PeerCertificate()) != self.Fingerprint {
+                return .Err(values.NewFault("GLib.TlsError.BAD_CERTIFICATE", "Unacceptable TLS certificate"))
+            }
+        }
+        const path = address.GetPath()
+        const query = cells.OrEmpty(address.GetQuery())
+        var target = path if path != "" else "/"
+        if query != "" { target = target + "?" + query }
+        const shown = "[" + host + "]" if strings.Contains(host, ":") else strings.Copy(host)
+        var head = self.Method + " " + target + " HTTP/1.1\r\nHost: " + shown + ":" + format.I32(port) + "\r\nUser-Agent: Sinty\r\nConnection: close\r\n"
+        if self.Kind != "" { head = head + "Content-Type: " + self.Kind + "\r\n" }
+        if self.Method == "POST" { head = head + "Content-Length: " + format.I64(size) + "\r\n" }
+        const output = line.Output()
+        var count i64 = 0
+        const opened = output.WriteAll(values.OctetsOfText(head + "\r\n"), &count, cancellable) else fault { return .Err(fault) }
+        discard opened
+        var left = size
+        while left > 0 {
+            const want = values.IntOfI64(left) if left < i64.From(sendPiece()) else sendPiece()
+            const piece = body.ReadBytes(want, cancellable) else fault { return .Err(fault) }
+            if piece.Size() == 0 { return .Err(httpFault("The file ended too soon")) }
+            const sent = output.WriteAll(piece, &count, cancellable) else fault { return .Err(fault) }
+            discard sent
+            left -= i64.From(piece.Size())
+            wrote(i64.From(piece.Size()))
+        }
+        readAnswer(line.Input(), cancellable)
+    }
+
+    /// Sends the request with a body that is already in memory.
+    fn Send(self, body values.Octets, cancellable streams.Cancellable) Result<PeerReply, values.Fault> {
+        self.SendStream(streams.InputFromOctets(body), i64.From(body.Size()), cancellable, fn(count i64) void {})
+    }
+}
+
+fn httpFault(message String) values.Fault { values.NewFault("GLib.IOError.INVALID_DATA", message) }
+
+fn answerLine(input streams.InputStream, cancellable streams.Cancellable) Result<String, values.Fault> {
+    const found = input.ReadLine(cancellable) else fault { return .Err(fault) }
+    match found {
+        Some(line): .Ok(cells.Strip(line))
+        None: .Err(values.NewFault("GLib.IOError.PARTIAL_INPUT", "Connection terminated unexpectedly"))
+    }
+}
+
+/// Reads an answer: the interim ones are skipped.
+fn readAnswer(input streams.InputStream, cancellable streams.Cancellable) Result<PeerReply, values.Fault> {
+    while true {
+        const first = answerLine(input, cancellable) else fault { return .Err(fault) }
+        if !strings.StartsWith(first, "HTTP/1.") { return .Err(httpFault("Bad status line")) }
+        const status = numeric.ParseInt(cells.Split(first, " ", 0).At(1)) if strings.Contains(first, " ") else 0
+        var length i64 = -1
+        var chunked = false
+        var read = 0
+        while true {
+            const line = answerLine(input, cancellable) else fault { return .Err(fault) }
+            if line == "" break
+            read += cells.Length(line)
+            if read > longestHead() { return .Err(httpFault("The headers are too long")) }
+            const colon = cells.IndexOfChar(line, 58, 0)
+            if colon < 1 continue
+            const name = values.AsciiDown(cells.Strip(cells.Substring(line, 0, colon)))
+            const value = cells.Strip(cells.Substring(line, colon + 1, -1))
+            if name == "content-length" { length = values.ParseLong(value, 10) }
+            if name == "transfer-encoding" { chunked = strings.Contains(values.AsciiDown(value), "chunked") }
+        }
+        if status >= 100 && status < 200 continue
+        const body = readAnswerBody(input, status, length, chunked, cancellable) else fault { return .Err(fault) }
+        return .Ok(PeerReply { Status = values.UintOfI32(status) Body = body })
+    }
+    panic("not reached")
+}
+
+fn tooLong() values.Fault { httpFault("The answer is too long") }
+
+fn readAnswerBody(input streams.InputStream, status i32, length i64, chunked bool, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+    const limit = i64.From(LocalSendMaxJson())
+    const body = values.NewOctets(0)
+    if status == 204 || status == 304 || length == 0 { return .Ok(body) }
+    if chunked {
+        while true {
+            const line = answerLine(input, cancellable) else fault { return .Err(fault) }
+            const size = values.ParseLong(cells.Split(line, ";", 0).At(0), 16)
+            if size <= 0 break
+            if size > limit - i64.From(body.Size()) { return .Err(tooLong()) }
+            const part = input.ReadExactly(values.IntOfI64(size), cancellable) else fault { return .Err(fault) }
+            body.AddAll(part)
+            const end = answerLine(input, cancellable) else fault { return .Err(fault) }
+            discard end
+        }
+        return .Ok(body)
+    }
+    if length > limit { return .Err(tooLong()) }
+    if length > 0 { return input.ReadExactly(values.IntOfI64(length), cancellable) }
+    while i64.From(body.Size()) <= limit {
+        const part = input.ReadBytes(sendPiece(), cancellable) else fault { return .Err(fault) }
+        if part.Size() == 0 { return .Ok(body) }
+        body.AddAll(part)
+    }
+    .Err(tooLong())
+}

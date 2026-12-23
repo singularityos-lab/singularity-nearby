@@ -1,0 +1,655 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import sit
+import std.text as strings
+
+struct obexProgress {
+    id String
+    done i64
+    total i64
+}
+
+struct obexFinished {
+    id String
+    ok bool
+    message String
+}
+
+struct obexReceived {
+    path String
+    device String
+}
+
+struct answerData {
+    run fn(bool) void
+}
+
+struct Answer implements cells.Handle<Answer> {
+    cell cells.Cell<answerData>
+
+    fn Clone(self) Answer { Answer { cell = self.cell.Clone() } }
+
+    fn Same(self, other Answer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, ok bool) void { self.cell.With(fn(data answerData) void capture(ok) { runAnswer(data.run, ok) }) }
+}
+
+fn NoAnswer() Answer { Answer { cell = cells.NullCell<answerData>() } }
+
+fn NewAnswer($run fn(bool) void) Answer { Answer { cell = cells.NewCell<answerData>(answerData { run = run }) } }
+
+fn runAnswer(call fn(bool) void, ok bool) void { call(ok) }
+
+struct pushQuestionData {
+    run fn(String, String, String, i64, Answer) void
+}
+
+struct PushQuestion implements cells.Handle<PushQuestion> {
+    cell cells.Cell<pushQuestionData>
+
+    fn Clone(self) PushQuestion { PushQuestion { cell = self.cell.Clone() } }
+
+    fn Same(self, other PushQuestion) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, transfer String, device String, filename String, size i64, answer Answer) void { self.cell.With(fn(data pushQuestionData) void capture(transfer, device, filename, size, answer) { runPushQuestion(data.run, transfer, device, filename, size, answer) }) }
+}
+
+fn NoPushQuestion() PushQuestion { PushQuestion { cell = cells.NullCell<pushQuestionData>() } }
+
+fn NewPushQuestion($run fn(String, String, String, i64, Answer) void) PushQuestion { PushQuestion { cell = cells.NewCell<pushQuestionData>(pushQuestionData { run = run }) } }
+
+fn runPushQuestion(call fn(String, String, String, i64, Answer) void, transfer String, device String, filename String, size i64, answer Answer) void { call(transfer, device, filename, size, answer) }
+
+struct obexAgentData {
+    obex weakObex
+}
+
+struct ObexAgent implements cells.Handle<ObexAgent> {
+    cell cells.Cell<obexAgentData>
+
+    fn Clone(self) ObexAgent { ObexAgent { cell = self.cell.Clone() } }
+
+    fn Same(self, other ObexAgent) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Obex(self) Obex { cells.Read(self.cell, fn(data obexAgentData) Obex { data.obex.Get() }) }
+
+    fn SetObex(self, value Obex) void { self.cell.Edit(fn(&data obexAgentData) void capture(value) { data.obex = value.Weak() }) }
+
+    fn AuthorizePush(self, transfer String) Result<String, values.Fault> {
+        const path = self.Obex().Authorize(transfer)
+        if path.IsNone() {
+            return .Err(values.NewFault("Singularity.Nearby.ObexError.REJECTED", "Declined"))
+        }
+        return .Ok(cells.OrEmpty(path))
+    }
+
+    fn Cancel(self) Result<bool, values.Fault> {
+        self.Obex().CancelQuestion()
+        .Ok(true)
+    }
+
+    fn Release(self) Result<bool, values.Fault> {
+        .Ok(true)
+    }
+}
+
+fn NoObexAgent() ObexAgent { ObexAgent { cell = cells.NullCell<obexAgentData>() } }
+
+fn obexAgentFields() obexAgentData {
+
+    obexAgentData {
+        obex = NoObex().Weak()
+    }
+}
+
+fn freshObexAgent() ObexAgent {
+
+    ObexAgent { cell = cells.NewCell(obexAgentFields()) }
+}
+
+fn NewObexAgent(obex Obex) ObexAgent {
+    const made = freshObexAgent()
+    made.SetObex(obex.Clone())
+    made
+}
+
+struct waiterData {
+    callback SourceFunc
+}
+
+struct Waiter implements cells.Handle<Waiter> {
+    cell cells.Cell<waiterData>
+
+    fn Clone(self) Waiter { Waiter { cell = self.cell.Clone() } }
+
+    fn Same(self, other Waiter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Callback(self) SourceFunc { cells.Read(self.cell, fn(data waiterData) SourceFunc { data.callback.Clone() }) }
+
+    fn SetCallback(self, value SourceFunc) void { self.cell.Edit(fn(&data waiterData) void capture(value) { data.callback = value.Clone() }) }
+}
+
+fn NoWaiter() Waiter { Waiter { cell = cells.NullCell<waiterData>() } }
+
+fn waiterFields() waiterData {
+
+    waiterData {
+        callback = NoSourceFunc()
+    }
+}
+
+fn freshWaiter() Waiter {
+
+    Waiter { cell = cells.NewCell(waiterFields()) }
+}
+
+fn NewWaiter() Waiter {
+    const made = freshWaiter()
+    made
+}
+
+struct weakObex {
+    cell cells.Weak<obexData>
+
+    fn Clone(self) weakObex { weakObex { cell = self.cell.Clone() } }
+
+    fn Get(self) Obex { Obex { cell = self.cell.Get() } }
+}
+
+struct obexData {
+    bus appcore.BusLink
+    agent ObexAgent
+    agentId u32
+    currentQuestion Option<String>
+    incoming cells.Map<String, String>
+    questionHandler PushQuestion
+    waiting cells.Map<String, Waiter>
+    statuses cells.Map<String, String>
+    outgoingIds cells.Map<String, String>
+    outgoingSizes cells.Map<String, i64>
+    available bool
+    receiveFolder String
+    progressEvent cells.Signal<obexProgress>
+    finishedEvent cells.Signal<obexFinished>
+    receivedEvent cells.Signal<obexReceived>
+    cancelledEvent cells.Signal<String>
+    noticeEvent cells.Signal<String>
+}
+
+struct Obex implements cells.Handle<Obex> {
+    cell cells.Cell<obexData>
+
+    fn Clone(self) Obex { Obex { cell = self.cell.Clone() } }
+
+    fn Same(self, other Obex) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Weak(self) weakObex { weakObex { cell = self.cell.Weak() } }
+
+    fn Bus(self) appcore.BusLink { cells.Read(self.cell, fn(data obexData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Agent(self) ObexAgent { cells.Read(self.cell, fn(data obexData) ObexAgent { data.agent.Clone() }) }
+
+    fn SetAgent(self, value ObexAgent) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.agent = value.Clone() }) }
+
+    fn AgentId(self) u32 { cells.Read(self.cell, fn(data obexData) u32 { data.agentId }) }
+
+    fn SetAgentId(self, value u32) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.agentId = value }) }
+
+    fn CurrentQuestion(self) Option<String> { cells.Read(self.cell, fn(data obexData) Option<String> { cells.CopyOption(data.currentQuestion) }) }
+
+    fn SetCurrentQuestion(self, value Option<String>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.currentQuestion = cells.CopyOption(value) }) }
+
+    fn Incoming(self) cells.Map<String, String> { cells.Read(self.cell, fn(data obexData) cells.Map<String, String> { data.incoming.Clone() }) }
+
+    fn SetIncoming(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.incoming = value.Clone() }) }
+
+    fn QuestionHandler(self) PushQuestion { cells.Read(self.cell, fn(data obexData) PushQuestion { data.questionHandler.Clone() }) }
+
+    fn SetQuestionHandler(self, value PushQuestion) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.questionHandler = value.Clone() }) }
+
+    fn Waiting(self) cells.Map<String, Waiter> { cells.Read(self.cell, fn(data obexData) cells.Map<String, Waiter> { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value cells.Map<String, Waiter>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn Statuses(self) cells.Map<String, String> { cells.Read(self.cell, fn(data obexData) cells.Map<String, String> { data.statuses.Clone() }) }
+
+    fn SetStatuses(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.statuses = value.Clone() }) }
+
+    fn OutgoingIds(self) cells.Map<String, String> { cells.Read(self.cell, fn(data obexData) cells.Map<String, String> { data.outgoingIds.Clone() }) }
+
+    fn SetOutgoingIds(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.outgoingIds = value.Clone() }) }
+
+    fn OutgoingSizes(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data obexData) cells.Map<String, i64> { data.outgoingSizes.Clone() }) }
+
+    fn SetOutgoingSizes(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.outgoingSizes = value.Clone() }) }
+
+    fn Available(self) bool { cells.Read(self.cell, fn(data obexData) bool { data.available }) }
+
+    fn SetAvailable(self, value bool) void {
+        if self.Available() == value return
+        self.cell.Edit(fn(&data obexData) void capture(value) { data.available = value })
+        self.EmitNotice("available")
+    }
+
+    fn ReceiveFolder(self) String { cells.Read(self.cell, fn(data obexData) String { strings.Copy(data.receiveFolder) }) }
+
+    fn SetReceiveFolder(self, value String) void { self.cell.Edit(fn(&data obexData) void capture(value) { data.receiveFolder = strings.Copy(value) }) }
+
+    fn OnProgress(self, $handler fn(String, i64, i64) void) u64 { cells.Read(self.cell, fn(data obexData) cells.Signal<obexProgress> { data.progressEvent.Clone() }).Connect(fn(value obexProgress) void capture($handler) { handler(value.id, value.done, value.total) }) }
+
+    fn EmitProgress(self, id String, done i64, total i64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexProgress> { data.progressEvent.Clone() }).Emit(obexProgress { id = strings.Copy(id) done = done total = total }) }
+
+    fn ForgetProgress(self, id u64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexProgress> { data.progressEvent.Clone() }).Disconnect(id) }
+
+    fn OnFinished(self, $handler fn(String, bool, String) void) u64 { cells.Read(self.cell, fn(data obexData) cells.Signal<obexFinished> { data.finishedEvent.Clone() }).Connect(fn(value obexFinished) void capture($handler) { handler(value.id, value.ok, value.message) }) }
+
+    fn EmitFinished(self, id String, ok bool, message String) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexFinished> { data.finishedEvent.Clone() }).Emit(obexFinished { id = strings.Copy(id) ok = ok message = strings.Copy(message) }) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexFinished> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnReceived(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data obexData) cells.Signal<obexReceived> { data.receivedEvent.Clone() }).Connect(fn(value obexReceived) void capture($handler) { handler(value.path, value.device) }) }
+
+    fn EmitReceived(self, path String, device String) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexReceived> { data.receivedEvent.Clone() }).Emit(obexReceived { path = strings.Copy(path) device = strings.Copy(device) }) }
+
+    fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<obexReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnCancelled(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.cancelledEvent.Clone() }).Connect($handler) }
+
+    fn EmitCancelled(self, transfer String) void { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.cancelledEvent.Clone() }).Emit(transfer) }
+
+    fn ForgetCancelled(self, id u64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.cancelledEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data obexData) cells.Signal<obexProgress> { data.progressEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data obexData) cells.Signal<obexFinished> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data obexData) cells.Signal<obexReceived> { data.receivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.cancelledEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data obexData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Register(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            if self.AgentId() == 0 {
+                const served = ExportObexAgent(self.Agent(), self.Bus()) else problem {
+                    failure = .Some(values.NewFault("GLib.IOError.FAILED", problem))
+                    break
+                }
+                holdExport($served)
+                self.SetAgentId(1)
+            }
+            const got = self.Bus().Call(ObexName(), ObexRoot(), "org.bluez.obex.AgentManager1", "RegisterAgent", appcore.VariantTuple(appcore.VariantsOf([VariantObjectPath(ObexAgentPath())])), "", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot register the OBEX agent: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Props(self, path String, iface String) cells.Map<String, appcore.Variant> {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().Call(ObexName(), path, "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(iface)])), "(a{sv})", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            const table = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            const iter = appcore.NewVariantIter(reply.GetChildValue(0))
+            var key Option<String> = .None
+            var val = appcore.NoVariant()
+            while true {
+                const entry = iter.NextValue()
+                if !entry.IsNull() {
+                    key = .Some(entry.GetChildValue(0).GetString())
+                    val = entry.GetChildValue(1).GetVariant()
+                }
+                if !(!entry.IsNull()) break
+                table.Set(cells.OrEmpty(key), val.Clone())
+            }
+            return table
+        }
+        match failure {
+            Some(e): {
+                return cells.NullMap<String, appcore.Variant>()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Authorize(self, transfer String) Option<String> {
+        const t = self.Props(transfer, "org.bluez.obex.Transfer1")
+        if t.IsNull() return .None
+        const name = FilesSafeName(.Some(values.ValueOr<appcore.Variant>(t.Get("Name"), appcore.NoVariant()).GetString()) if t.Has("Name") else .Some("file"))
+        const size i64 = values.LongOfU64(values.ValueOr<appcore.Variant>(t.Get("Size"), appcore.NoVariant()).GetUint64()) if t.Has("Size") else -1
+        var device = ""
+        if t.Has("Session") {
+            const s = self.Props(values.ValueOr<appcore.Variant>(t.Get("Session"), appcore.NoVariant()).GetString(), "org.bluez.obex.Session1")
+            if !s.IsNull() && s.Has("Destination") {
+                device = values.ValueOr<appcore.Variant>(s.Get("Destination"), appcore.NoVariant()).GetString()
+            }
+        }
+        var label = strings.Copy(device)
+        for d in ObexBluetoothDevices().Items() {
+            if d.Has("address") && values.Up(values.ValueOr<appcore.Variant>(d.Get("address"), appcore.NoVariant()).GetString()) == values.Up(device) {
+                label = values.ValueOr<appcore.Variant>(d.Get("name"), appcore.NoVariant()).GetString()
+            }
+        }
+        const ok = values.NewFlagVar(false)
+        if !self.QuestionHandler().IsNull() {
+            const answered = values.NewFlagVar(false)
+            const waiting = fibers.Current()
+            const resume = NewSourceFunc(fn() bool capture($waiting) {
+                waiting.Resume()
+                false
+            })
+            const resume2 = resume.Clone()
+            self.SetCurrentQuestion(transfer.Clone())
+            const answered2 = answered.Clone()
+            const ok2 = ok.Clone()
+            const resume23 = resume2.Clone()
+            self.QuestionHandler().Call(transfer, label, name, size, NewAnswer(fn(answer bool) void capture($answered2, $ok2, $resume23) {
+                if answered2.Get() return
+                answered2.Set(true)
+                ok2.Set(answer)
+                const resume22 = resume23.Clone()
+                discard sit.AddIdle(200, fn() bool capture($resume22) {
+                    discard resume22.Call()
+                    return false
+                })
+            }))
+            fibers.Pause()
+            self.SetCurrentQuestion(.None)
+        }
+        if !ok.Get() return .None
+        const folder = self.ReceiveFolder() if self.ReceiveFolder() != "" else UserConfigDefaultReceiveFolder()
+        discard values.MakeDirectories(folder)
+        const path = FilesUniquePath(folder, name)
+        self.Incoming().Set(transfer.Clone(), path + "\n" + label)
+        return .Some(strings.Copy(path))
+    }
+
+    fn CancelQuestion(self) void {
+        if !self.CurrentQuestion().IsNone() {
+            self.EmitCancelled(cells.OrEmpty(self.CurrentQuestion()))
+        }
+    }
+
+    fn OnTransferChanged(self, c appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        const changed = parameters.GetChildValue(1)
+        const status = changed.LookupValue("Status", "s")
+        const transferred = changed.LookupValue("Transferred", "t")
+        if !transferred.IsNull() && self.OutgoingIds().Has(path) {
+            self.EmitProgress(cells.OrEmpty(self.OutgoingIds().Get(path)), values.LongOfU64(transferred.GetUint64()), values.ValueOr<i64>(self.OutgoingSizes().Get(path), 0))
+        }
+        if status.IsNull() return
+        const s = status.GetString()
+        if self.Incoming().Has(path) && (s == "complete" || s == "error") {
+            const info = cells.Split(cells.OrEmpty(self.Incoming().Get(path)), "\n", 0)
+            discard self.Incoming().Unset(path)
+            if s == "complete" {
+                self.EmitReceived(info.At(0), info.At(1) if info.Size() > 1 else "")
+            } else {
+                discard values.RemoveFile(info.At(0))
+            }
+        }
+        if self.Waiting().Has(path) && (s == "complete" || s == "error") {
+            const cb = values.ValueOr<Waiter>(self.Waiting().Get(path), NoWaiter())
+            discard self.Waiting().Unset(path)
+            self.Statuses().Set(strings.Copy(path), strings.Copy(s))
+            discard cb.Callback().Call()
+        }
+    }
+
+    fn SendFiles(self, id String, address String, uris cells.List<String>) void {
+        var session Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            if !self.Available() {
+                failure = .Some(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-nearby", "Bluetooth file transfer unavailable")))
+                break
+            }
+            const args = appcore.NewVariantBuilder("a{sv}")
+            args.AddEntry(appcore.VariantString("Target"), appcore.VariantVariant(appcore.VariantString("opp")))
+            const got = self.Bus().Call(ObexName(), ObexRoot(), "org.bluez.obex.Client1", "CreateSession", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(address), args.End()])), "(o)", 30000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            session = .Some(reply.GetChildValue(0).GetString())
+            for uri in uris.Items() {
+                const path = platform.FileForUri(uri).GetPath()
+                if path.IsNone() {
+                    failure = .Some(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-nearby", "Only local files can be sent over Bluetooth")))
+                    break
+                }
+                const got2 = self.Bus().Call(ObexName(), cells.OrEmpty(session), "org.bluez.obex.ObjectPush1", "SendFile", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(cells.OrEmpty(path))])), "(oa{sv})", 30000) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const sent = got2.Clone()
+                const transfer = sent.GetChildValue(0).GetString()
+                const p = sent.GetChildValue(1)
+                const size = p.LookupValue("Size", "t")
+                self.OutgoingIds().Set(strings.Copy(transfer), strings.Copy(id))
+                self.OutgoingSizes().Set(strings.Copy(transfer), values.LongOfU64(size.GetUint64()) if !size.IsNull() else -1)
+                const st = p.LookupValue("Status", "s")
+                var status = st.GetString() if !st.IsNull() else "queued"
+                if status != "complete" && status != "error" {
+                    const w = NewWaiter()
+                    const waiting = fibers.Current()
+                    const resume = NewSourceFunc(fn() bool capture($waiting) {
+                        waiting.Resume()
+                        false
+                    })
+                    w.SetCallback(resume.Clone())
+                    self.Waiting().Set(strings.Copy(transfer), w.Clone())
+                    const owner = self.Clone()
+                    const transfer2 = strings.Copy(transfer)
+                    const resume2 = resume.Clone()
+                    const guard = sit.AddTimeoutSeconds(0, 600, fn() bool capture($owner, $transfer2, $resume2) {
+                        if owner.Waiting().Has(transfer2) {
+                            discard owner.Waiting().Unset(transfer2)
+                            owner.Statuses().Set(strings.Copy(transfer2), "error")
+                            discard resume2.Call()
+                        }
+                        return false
+                    })
+                    fibers.Pause()
+                    if !cells.IsText(self.Statuses().Get(transfer), "error") {
+                        discard sit.RemoveSource(guard)
+                    }
+                    status = cells.Or(self.Statuses().Get(transfer), "error")
+                    discard self.Statuses().Unset(transfer)
+                }
+                discard self.OutgoingIds().Unset(transfer)
+                discard self.OutgoingSizes().Unset(transfer)
+                if status != "complete" {
+                    failure = .Some(values.NewFault("GLib.IOError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "The other device did not accept %s"), values.BaseName(cells.OrEmpty(path)))))
+                    break
+                }
+            }
+            if !failure.IsNone() break
+            self.EmitFinished(id, true, "")
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFinished(id, false, e.Message)
+            }
+            None: {}
+        }
+        if !session.IsNone() {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got = self.Bus().Call(ObexName(), ObexRoot(), "org.bluez.obex.Client1", "RemoveSession", appcore.VariantTuple(appcore.VariantsOf([VariantObjectPath(cells.OrEmpty(session))])), "", 5000) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                break
+            }
+        }
+    }
+}
+
+fn NoObex() Obex { Obex { cell = cells.NullCell<obexData>() } }
+
+fn obexFields() obexData {
+
+    obexData {
+        bus = appcore.NoBusLink()
+        agent = NoObexAgent()
+        agentId = 0
+        currentQuestion = .None
+        incoming = cells.TextTable()
+        questionHandler = NoPushQuestion()
+        waiting = cells.TextMap<Waiter>(fn(value Waiter) Waiter { value.Clone() })
+        statuses = cells.TextTable()
+        outgoingIds = cells.TextTable()
+        outgoingSizes = cells.TextMap<i64>(fn(value i64) i64 { value })
+        available = false
+        receiveFolder = ""
+        progressEvent = cells.NewSignal<obexProgress>()
+        finishedEvent = cells.NewSignal<obexFinished>()
+        receivedEvent = cells.NewSignal<obexReceived>()
+        cancelledEvent = cells.NewSignal<String>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshObex() Obex {
+
+    Obex { cell = cells.NewCell(obexFields()) }
+}
+
+fn NewObex(bus appcore.BusLink) Obex {
+    const made = freshObex()
+    made.SetBus(bus.Clone())
+    made.SetAgent(NewObexAgent(made))
+    const seen = made.Clone()
+    discard WatchBusName(bus, ObexName(), fn(there bool) void capture($seen) {
+        seen.SetAvailable(there)
+        if !there { return }
+        const mine = seen.Clone()
+        fibers.Start(fn() void capture($mine) { mine.Register() })
+    })
+    const owner = made.Clone()
+    discard WatchSignal(bus, .Some(ObexName()), .Some("org.freedesktop.DBus.Properties"), .Some("PropertiesChanged"), .None, .Some("org.bluez.obex.Transfer1"), true, fn(value1 appcore.BusLink, value2 Option<String>, value3 String, value4 String, value5 String, value6 appcore.Variant) void capture($owner) { discard owner.OnTransferChanged(value1, value2, value3, value4, value5, value6) })
+    made
+}
+
+fn ObexName() String { "org.bluez.obex" }
+
+fn ObexRoot() String { "/org/bluez/obex" }
+
+fn ObexAgentPath() String { "/dev/sinty/Nearby/ObexAgent" }
+
+fn ObexOppUuid() String { "00001105-0000-1000-8000-00805f9b34fb" }
+
+fn ObexBluetoothDevices() cells.List<cells.Map<String, appcore.Variant>> {
+    var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = ConnectBus(true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const system = got.Clone()
+        const got2 = system.Call("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", appcore.NoVariant(), "(a{oa{sa{sv}}})", 5000) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const reply = got2.Clone()
+        const iter = appcore.NewVariantIter(reply.GetChildValue(0))
+        var path Option<String> = .None
+        var ifaces = appcore.NoVariant()
+        while true {
+            const entry = iter.NextValue()
+            if !entry.IsNull() {
+                ifaces = entry.GetChildValue(1).Clone()
+            }
+            if !(!entry.IsNull()) break
+            const dev = ifaces.LookupValue("org.bluez.Device1", "")
+            if dev.IsNull() continue
+            const paired = dev.LookupValue("Paired", "b")
+            if paired.IsNull() || !paired.GetBoolean() continue
+            const uuids = dev.LookupValue("UUIDs", "as")
+            var push = false
+            if !uuids.IsNull() {
+                for u in uuids.GetStrv().Items() {
+                    if values.Down(u) == ObexOppUuid() {
+                        push = true
+                    }
+                }
+            }
+            if !push continue
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            const address = dev.LookupValue("Address", "s")
+            const found = dev.LookupValue("Alias", "s")
+            const alias = found.Clone() if !found.IsNull() else dev.LookupValue("Name", "s")
+            const icon = dev.LookupValue("Icon", "s")
+            const connected = dev.LookupValue("Connected", "b")
+            if address.IsNull() continue
+            d.Set("address", address.GetString())
+            d.Set("name", alias.GetString() if !alias.IsNull() else address.GetString())
+            d.Set("icon", icon.GetString() + "-symbolic" if !icon.IsNull() else "bluetooth-symbolic")
+            d.Set("connected", !connected.IsNull() && connected.GetBoolean())
+            result.Add(d.Clone())
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Debug("nearby: no Bluetooth devices: " + e.Message)
+        }
+        None: {}
+    }
+    return result.Copy()
+}

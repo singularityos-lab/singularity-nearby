@@ -1,0 +1,274 @@
+package main
+
+import sinty.cells
+import sinty.values
+import std.format
+import std.text as strings
+
+struct protoWriterData {
+    buf values.Octets
+}
+
+struct ProtoWriter implements cells.Handle<ProtoWriter> {
+    cell cells.Cell<protoWriterData>
+
+    fn Clone(self) ProtoWriter { ProtoWriter { cell = self.cell.Clone() } }
+
+    fn Same(self, other ProtoWriter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Buf(self) values.Octets { cells.Read(self.cell, fn(data protoWriterData) values.Octets { data.buf.Clone() }) }
+
+    fn SetBuf(self, value values.Octets) void { self.cell.Edit(fn(&data protoWriterData) void capture(value) { data.buf = value.Clone() }) }
+
+    fn Data(self) values.Octets {
+        return self.Buf()
+    }
+
+    fn RawVarint(self, v u64) void {
+        var v2 = v
+        while v2 >= 0x80 {
+            self.Buf().AddAll(values.OctetsOfInts([i32.From(values.ByteOfU64((v2 & 0x7f) | 0x80))]))
+            v2 = v2 >> 7
+        }
+        self.Buf().AddAll(values.OctetsOfInts([i32.From(values.ByteOfU64(v2))]))
+    }
+
+    fn Key(self, field i32, wire i32) void {
+        self.RawVarint(values.ShlU64(values.UlongOfI32(field), 3) | values.UlongOfI32(wire))
+    }
+
+    fn Uint(self, field i32, v u64) ProtoWriter {
+        self.Key(field, 0)
+        self.RawVarint(v)
+        return self.Clone()
+    }
+
+    fn Int(self, field i32, v i64) ProtoWriter {
+        return self.Uint(field, values.UlongOfI64(v))
+    }
+
+    fn Flag(self, field i32, v bool) ProtoWriter {
+        return self.Uint(field, 1 if v else 0)
+    }
+
+    fn Bytes(self, field i32, v values.Octets) ProtoWriter {
+        self.Key(field, 2)
+        self.RawVarint(values.UlongOfI32(v.Size()))
+        self.Buf().AddAll(v)
+        return self.Clone()
+    }
+
+    fn Text(self, field i32, v String) ProtoWriter {
+        return self.Bytes(field, values.OctetsOfText(v))
+    }
+
+    fn Message(self, field i32, m ProtoWriter) ProtoWriter {
+        return self.Bytes(field, m.Data())
+    }
+
+    fn Finish(self) values.Octets {
+        return self.Buf()
+    }
+}
+
+fn NoProtoWriter() ProtoWriter { ProtoWriter { cell = cells.NullCell<protoWriterData>() } }
+
+fn protoWriterFields() protoWriterData {
+
+    protoWriterData {
+        buf = values.NewOctets(0)
+    }
+}
+
+fn freshProtoWriter() ProtoWriter {
+
+    ProtoWriter { cell = cells.NewCell(protoWriterFields()) }
+}
+
+fn NewProtoWriter() ProtoWriter {
+    const made = freshProtoWriter()
+    made
+}
+
+struct protoReaderData {
+    numbers cells.Map<i32, cells.List<u64>>
+    chunks cells.Map<i32, cells.List<values.Octets>>
+}
+
+struct ProtoReader implements cells.Handle<ProtoReader> {
+    cell cells.Cell<protoReaderData>
+
+    fn Clone(self) ProtoReader { ProtoReader { cell = self.cell.Clone() } }
+
+    fn Same(self, other ProtoReader) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Numbers(self) cells.Map<i32, cells.List<u64>> { cells.Read(self.cell, fn(data protoReaderData) cells.Map<i32, cells.List<u64>> { data.numbers.Clone() }) }
+
+    fn SetNumbers(self, value cells.Map<i32, cells.List<u64>>) void { self.cell.Edit(fn(&data protoReaderData) void capture(value) { data.numbers = value.Clone() }) }
+
+    fn Chunks(self) cells.Map<i32, cells.List<values.Octets>> { cells.Read(self.cell, fn(data protoReaderData) cells.Map<i32, cells.List<values.Octets>> { data.chunks.Clone() }) }
+
+    fn SetChunks(self, value cells.Map<i32, cells.List<values.Octets>>) void { self.cell.Edit(fn(&data protoReaderData) void capture(value) { data.chunks = value.Clone() }) }
+
+    fn AddNumber(self, field i32, v u64) void {
+        if !self.Numbers().Has(field) {
+            self.Numbers().Set(field, cells.NewList<u64>(fn(value u64) u64 { value }, fn(left u64, right u64) bool { left == right }))
+        }
+        values.ValueOr<cells.List<u64>>(self.Numbers().Get(field), cells.NullList<u64>()).Add(v)
+    }
+
+    fn AddChunk(self, field i32, b values.Octets) void {
+        if !self.Chunks().Has(field) {
+            self.Chunks().Set(field, cells.NewList<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() }, fn(left values.Octets, right values.Octets) bool { false }))
+        }
+        values.ValueOr<cells.List<values.Octets>>(self.Chunks().Get(field), cells.NullList<values.Octets>()).Add(b.Clone())
+    }
+
+    fn Has(self, field i32) bool {
+        return self.Numbers().Has(field) || self.Chunks().Has(field)
+    }
+
+    fn Uint(self, field i32, fallback u64) u64 {
+        const list = values.ValueOr<cells.List<u64>>(self.Numbers().Get(field), cells.NullList<u64>())
+        return list.At(list.Size() - 1) if !list.IsNull() && list.Size() > 0 else fallback
+    }
+
+    fn Int(self, field i32, fallback i64) i64 {
+        return values.LongOfU64(self.Uint(field, 0)) if self.Numbers().Has(field) else fallback
+    }
+
+    fn Flag(self, field i32) bool {
+        return self.Uint(field, 0) != 0
+    }
+
+    fn Bytes(self, field i32) values.Octets {
+        const list = values.ValueOr<cells.List<values.Octets>>(self.Chunks().Get(field), cells.NullList<values.Octets>())
+        return list.At(list.Size() - 1) if !list.IsNull() && list.Size() > 0 else values.NoOctets()
+    }
+
+    fn BytesOrEmpty(self, field i32) values.Octets {
+        const found = self.Bytes(field)
+        return found.Clone() if !found.IsNull() else values.NewOctets(0)
+    }
+
+    fn Text(self, field i32, fallback String) String {
+        const b = self.Bytes(field)
+        if b.IsNull() return strings.Copy(fallback)
+        const d = b.Clone()
+        return values.ValidText(d.Text())
+    }
+
+    fn Message(self, field i32) Result<ProtoReader, values.Fault> {
+        const b = self.Bytes(field)
+        var chosen ProtoReader = NoProtoReader()
+        if !b.IsNull() {
+            const got = NewProtoReader(b) else fault { return .Err(fault) }
+            chosen = got.Clone()
+        } else {
+            chosen = NoProtoReader()
+        }
+        return .Ok(chosen.Clone())
+    }
+
+    fn Messages(self, field i32) Result<cells.List<ProtoReader>, values.Fault> {
+        const outList = cells.Handles<ProtoReader>()
+        const list = values.ValueOr<cells.List<values.Octets>>(self.Chunks().Get(field), cells.NullList<values.Octets>())
+        if !list.IsNull() {
+            for b in list.Items() {
+                const got = NewProtoReader(b) else fault { return .Err(fault) }
+                outList.Add(got.Clone())
+            }
+        }
+        return .Ok(outList)
+    }
+}
+
+fn NoProtoReader() ProtoReader { ProtoReader { cell = cells.NullCell<protoReaderData>() } }
+
+fn protoReaderFields() protoReaderData {
+
+    protoReaderData {
+        numbers = cells.IntMap<cells.List<u64>>(fn(value cells.List<u64>) cells.List<u64> { value.Clone() })
+        chunks = cells.IntMap<cells.List<values.Octets>>(fn(value cells.List<values.Octets>) cells.List<values.Octets> { value.Clone() })
+    }
+}
+
+fn freshProtoReader() ProtoReader {
+
+    ProtoReader { cell = cells.NewCell(protoReaderFields()) }
+}
+
+fn NewProtoReader(data values.Octets) Result<ProtoReader, values.Fault> {
+    const made = freshProtoReader()
+    const d = data.Clone()
+    var p u64 = 0
+    while p < values.UlongOfI32(d.Size()) {
+        const got = ProtoReaderReadVarint(d, &p) else fault { return .Err(fault) }
+        const k = got
+        const field = values.IntOfU64(k >> 3)
+        const wire = values.IntOfU64(k & 7)
+        if field <= 0 {
+            return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "field number"))
+        }
+        if wire == 0 {
+            const got2 = ProtoReaderReadVarint(d, &p) else fault { return .Err(fault) }
+            made.AddNumber(field, got2)
+        }
+        if wire == 1 {
+            if values.AddU64(p, 8) > values.UlongOfI32(d.Size()) {
+                return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "short fixed64"))
+            }
+            var v u64 = 0
+            for i in range(7, 0 - 1, -1) {
+                v = values.ShlU64(v, 8) | u64.From(d.At(values.IntOfU64(values.AddU64(p, values.UlongOfI32(i)))))
+            }
+            made.AddNumber(field, v)
+            p = values.AddU64(p, 8)
+        }
+        if wire == 2 {
+            const got2 = ProtoReaderReadVarint(d, &p) else fault { return .Err(fault) }
+            const len = got2
+            if len > values.SubU64(values.UlongOfI32(d.Size()), p) {
+                return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "short field"))
+            }
+            made.AddChunk(field, d.Slice(values.IntOfU64(p), values.IntOfU64(values.AddU64(p, len))))
+            p = values.AddU64(p, len)
+        }
+        if wire == 5 {
+            if values.AddU64(p, 4) > values.UlongOfI32(d.Size()) {
+                return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "short fixed32"))
+            }
+            made.AddNumber(field, ((u64.From(d.At(values.IntOfU64(p))) | (u64.From(d.At(values.IntOfU64(values.AddU64(p, 1)))) << 8)) | (u64.From(d.At(values.IntOfU64(values.AddU64(p, 2)))) << 16)) | (u64.From(d.At(values.IntOfU64(values.AddU64(p, 3)))) << 24))
+            p = values.AddU64(p, 4)
+        }
+        if wire != 0 && wire != 1 && wire != 2 && wire != 5 {
+            return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "wire type " + format.I32(wire)))
+        }
+    }
+    .Ok(made)
+}
+
+fn ProtoReaderReadVarint(d values.Octets, &p u64) Result<u64, values.Fault> {
+    var v u64 = 0
+    var shift = 0
+    while true {
+        if p >= values.UlongOfI32(d.Size()) || shift > 63 {
+            return .Err(values.NewFault("Singularity.Nearby.ProtoError.INVALID", "varint"))
+        }
+        const before = (p + 0)
+        p = values.AddU64(p, 1)
+        const b = d.At(values.IntOfU64(before))
+        v = v | values.ShlU64(values.UlongOfI32(i32.From(b) & 0x7f), values.IntOfU64(values.UlongOfI32(shift)))
+        if (i32.From(b) & 0x80) == 0 return .Ok(v)
+        shift += 7
+    }
+    panic("not reached")
+}

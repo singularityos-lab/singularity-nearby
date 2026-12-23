@@ -1,0 +1,610 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.numeric
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct identityBuilderData {
+    run fn() Packet
+}
+
+struct IdentityBuilder implements cells.Handle<IdentityBuilder> {
+    cell cells.Cell<identityBuilderData>
+
+    fn Clone(self) IdentityBuilder { IdentityBuilder { cell = self.cell.Clone() } }
+
+    fn Same(self, other IdentityBuilder) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) Packet { cells.Read(self.cell, fn(data identityBuilderData) Packet { runIdentityBuilder(data.run) }) }
+}
+
+fn NoIdentityBuilder() IdentityBuilder { IdentityBuilder { cell = cells.NullCell<identityBuilderData>() } }
+
+fn NewIdentityBuilder($run fn() Packet) IdentityBuilder { IdentityBuilder { cell = cells.NewCell<identityBuilderData>(identityBuilderData { run = run }) } }
+
+fn runIdentityBuilder(call fn() Packet) Packet { call() }
+
+struct trustLookupData {
+    run fn(String) Option<String>
+}
+
+struct TrustLookup implements cells.Handle<TrustLookup> {
+    cell cells.Cell<trustLookupData>
+
+    fn Clone(self) TrustLookup { TrustLookup { cell = self.cell.Clone() } }
+
+    fn Same(self, other TrustLookup) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, deviceId String) Option<String> { cells.Read(self.cell, fn(data trustLookupData) Option<String> capture(deviceId) { runTrustLookup(data.run, deviceId) }) }
+}
+
+fn NoTrustLookup() TrustLookup { TrustLookup { cell = cells.NullCell<trustLookupData>() } }
+
+fn NewTrustLookup($run fn(String) Option<String>) TrustLookup { TrustLookup { cell = cells.NewCell<trustLookupData>(trustLookupData { run = run }) } }
+
+fn runTrustLookup(call fn(String) Option<String>, deviceId String) Option<String> { call(deviceId) }
+
+struct acceptPolicyData {
+    run fn(String, Packet) bool
+}
+
+struct AcceptPolicy implements cells.Handle<AcceptPolicy> {
+    cell cells.Cell<acceptPolicyData>
+
+    fn Clone(self) AcceptPolicy { AcceptPolicy { cell = self.cell.Clone() } }
+
+    fn Same(self, other AcceptPolicy) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, deviceId String, identity Packet) bool { cells.Read(self.cell, fn(data acceptPolicyData) bool capture(deviceId, identity) { runAcceptPolicy(data.run, deviceId, identity) }) }
+}
+
+fn NoAcceptPolicy() AcceptPolicy { AcceptPolicy { cell = cells.NullCell<acceptPolicyData>() } }
+
+fn NewAcceptPolicy($run fn(String, Packet) bool) AcceptPolicy { AcceptPolicy { cell = cells.NewCell<acceptPolicyData>(acceptPolicyData { run = run }) } }
+
+fn runAcceptPolicy(call fn(String, Packet) bool, deviceId String, identity Packet) bool { call(deviceId, identity) }
+
+struct lanProviderData {
+    tcp streams.SocketListener
+    udp NetSocket
+    ownValue streams.Certificate
+    identity IdentityBuilder
+    publicIdentity IdentityBuilder
+    trust TrustLookup
+    accept AcceptPolicy
+    connecting cells.Set<String>
+    links cells.Map<String, Link>
+    config UserConfig
+    system SystemConfig
+    tcpPort i32
+    mdns Mdns
+    linkReadyEvent cells.Signal<Link>
+}
+
+struct LanProvider implements cells.Handle<LanProvider> {
+    cell cells.Cell<lanProviderData>
+
+    fn Clone(self) LanProvider { LanProvider { cell = self.cell.Clone() } }
+
+    fn Same(self, other LanProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Tcp(self) streams.SocketListener { cells.Read(self.cell, fn(data lanProviderData) streams.SocketListener { data.tcp.Clone() }) }
+
+    fn SetTcp(self, value streams.SocketListener) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.tcp = value.Clone() }) }
+
+    fn Udp(self) NetSocket { cells.Read(self.cell, fn(data lanProviderData) NetSocket { data.udp.Clone() }) }
+
+    fn SetUdp(self, value NetSocket) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.udp = value.Clone() }) }
+
+    fn Own(self) streams.Certificate { cells.Read(self.cell, fn(data lanProviderData) streams.Certificate { data.ownValue.Clone() }) }
+
+    fn SetOwn(self, value streams.Certificate) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.ownValue = value.Clone() }) }
+
+    fn Identity(self) IdentityBuilder { cells.Read(self.cell, fn(data lanProviderData) IdentityBuilder { data.identity.Clone() }) }
+
+    fn SetIdentity(self, value IdentityBuilder) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.identity = value.Clone() }) }
+
+    fn PublicIdentity(self) IdentityBuilder { cells.Read(self.cell, fn(data lanProviderData) IdentityBuilder { data.publicIdentity.Clone() }) }
+
+    fn SetPublicIdentity(self, value IdentityBuilder) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.publicIdentity = value.Clone() }) }
+
+    fn Trust(self) TrustLookup { cells.Read(self.cell, fn(data lanProviderData) TrustLookup { data.trust.Clone() }) }
+
+    fn SetTrust(self, value TrustLookup) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.trust = value.Clone() }) }
+
+    fn Accept(self) AcceptPolicy { cells.Read(self.cell, fn(data lanProviderData) AcceptPolicy { data.accept.Clone() }) }
+
+    fn SetAccept(self, value AcceptPolicy) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.accept = value.Clone() }) }
+
+    fn Connecting(self) cells.Set<String> { cells.Read(self.cell, fn(data lanProviderData) cells.Set<String> { data.connecting.Clone() }) }
+
+    fn SetConnecting(self, value cells.Set<String>) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.connecting = value.Clone() }) }
+
+    fn Links(self) cells.Map<String, Link> { cells.Read(self.cell, fn(data lanProviderData) cells.Map<String, Link> { data.links.Clone() }) }
+
+    fn SetLinks(self, value cells.Map<String, Link>) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.links = value.Clone() }) }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data lanProviderData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.config = value.Clone() }) }
+
+    fn System(self) SystemConfig { cells.Read(self.cell, fn(data lanProviderData) SystemConfig { data.system.Clone() }) }
+
+    fn SetSystem(self, value SystemConfig) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.system = value.Clone() }) }
+
+    fn TcpPort(self) i32 { cells.Read(self.cell, fn(data lanProviderData) i32 { data.tcpPort }) }
+
+    fn SetTcpPort(self, value i32) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.tcpPort = value }) }
+
+    fn Mdns(self) Mdns { cells.Read(self.cell, fn(data lanProviderData) Mdns { data.mdns.Clone() }) }
+
+    fn SetMdns(self, value Mdns) void { self.cell.Edit(fn(&data lanProviderData) void capture(value) { data.mdns = value.Clone() }) }
+
+    fn OnLinkReady(self, $handler fn(Link) void) u64 { cells.Read(self.cell, fn(data lanProviderData) cells.Signal<Link> { data.linkReadyEvent.Clone() }).Connect($handler) }
+
+    fn EmitLinkReady(self, link Link) void { cells.Read(self.cell, fn(data lanProviderData) cells.Signal<Link> { data.linkReadyEvent.Clone() }).Emit(link) }
+
+    fn ForgetLinkReady(self, id u64) void { cells.Read(self.cell, fn(data lanProviderData) cells.Signal<Link> { data.linkReadyEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data lanProviderData) cells.Signal<Link> { data.linkReadyEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Start(self) Result<bool, values.Fault> {
+        var p = self.System().TcpPortMin()
+        while self.TcpPort() == 0 && p <= self.System().TcpPortMax() {
+            match streams.ListenOnPort(values.UshortOfI32(p)) {
+                Ok(listener): {
+                    self.SetTcp(listener)
+                    self.SetTcpPort(p)
+                }
+                Err(e): { values.Debug("nearby: TCP port " + format.I32(p) + ": " + e.Message) }
+            }
+            p += 1
+        }
+        if self.TcpPort() == 0 {
+            return .Err(values.NewFault("GLib.IOError.ADDRESS_IN_USE", "no free TCP port between " + format.I32(self.System().TcpPortMin()) + " and " + format.I32(self.System().TcpPortMax())))
+        }
+        const incoming = self.Clone()
+        self.Tcp().Serve(fn(conn streams.IOStream) void capture($incoming) { incoming.HandleIncoming(conn) })
+        match openUdp(self) {
+            Ok(done): { discard done }
+            Err(e): {
+                values.Warn("nearby: UDP port " + format.I32(self.System().UdpPort()) + ": " + e.Message)
+                self.SetUdp(NoNetSocket())
+            }
+        }
+        if self.System().Mdns() {
+            const mdns = NewMdns()
+            mdns.SetInstance(self.Config().DeviceId())
+            mdns.SetDeviceName(self.Config().DeviceName())
+            mdns.SetDeviceType(self.System().ResolvedDeviceType())
+            mdns.SetTcpPort(self.TcpPort())
+            const owner = self.Clone()
+            discard mdns.OnFound(fn(address InetAddress, port i32, id String, protocol i32) void capture($owner) {
+                owner.Discovered(address, port, id, protocol, NoPacket())
+            })
+            self.SetMdns(mdns if mdns.Start() else NoMdns())
+        }
+        .Ok(true)
+    }
+
+    fn Stop(self) void {
+        if !self.Tcp().IsNull() { self.Tcp().Stop() }
+        self.Udp().Close()
+        if !self.Mdns().IsNull() { self.Mdns().Stop() }
+    }
+
+    fn SetDiscoverable(self, on bool) void {
+        if !self.Mdns().IsNull() {
+            self.Mdns().SetAnnouncing(on)
+            if on {
+                self.Mdns().Announce()
+            }
+        }
+    }
+
+    fn Broadcast(self, discoverable bool, unicast cells.List<String>) void {
+        const packet = self.PublicIdentity().Call()
+        discard packet.SetInt("tcpPort", i64.From(self.TcpPort()))
+        const data = values.OctetsOfText(packet.Serialize())
+        const port = values.UshortOfI32(self.System().UdpPort())
+        if discoverable && self.System().Broadcast() {
+            for entry in NetifList().Items() {
+                const f = cells.Split(entry, "\t", 0)
+                const target = f.At(2) if f.Size() > 2 && f.At(2) != "" else "255.255.255.255"
+                match SendOnce(f.At(1), 0, Reach { Ttl = 0 Loopback = false }, target, port, data) {
+                    Ok(done): { discard done }
+                    Err(e): { values.Debug("nearby: broadcast on " + f.At(0) + ": " + e.Message) }
+                }
+            }
+        }
+        if discoverable && !self.Mdns().IsNull() {
+            self.Mdns().Announce()
+            self.Mdns().Query()
+        }
+        for addr in unicast.Items() { self.SendUnicast(addr, data) }
+    }
+
+    fn SendUnicast(self, addr String, data values.Octets) void {
+        if self.Udp().IsNull() || addr == "" return
+        var host = strings.Copy(addr)
+        var port = self.System().UdpPort()
+        const colon = values.LastIndexOfChar(addr, 58, 0)
+        if colon > 0 && cells.IndexOfChar(addr, 58, 0) == colon {
+            host = cells.Substring(addr, 0, colon)
+            port = numeric.ParseInt(cells.Substring(addr, colon + 1, -1))
+        }
+        const given = AddressFromText(host)
+        const address = ResolveHost(host) if given.IsNull() else given.Clone()
+        if address.IsNull() {
+            values.Debug("nearby: unicast to " + addr + ": unknown host")
+            return
+        }
+        match self.Udp().SendTo(address.ToText(), values.UshortOfI32(port), data) {
+            Ok(done): { discard done }
+            Err(e): { values.Debug("nearby: unicast to " + addr + ": " + e.Message) }
+        }
+    }
+
+    fn ReceiveUdp(self) void {
+        const got = self.Udp().Receive(LanProviderMaxIdentity()) else { return }
+        if got.Data.Size() <= 0 || got.Sender.IsNull() return
+        const packet = PacketParse(values.ValidText(got.Data.Text())) else { return }
+        if packet.PacketType() != PacketIdentity() return
+        const id = packet.GetString("deviceId", .None)
+        if !PacketValidDeviceId(id) || cells.IsText(id, self.Config().DeviceId()) return
+        self.Discovered(got.Sender, values.IntOfI64(packet.GetInt("tcpPort", 0)), cells.OrEmpty(id), values.IntOfI64(packet.GetInt("protocolVersion", 0)), packet)
+    }
+
+    fn Discovered(self, address InetAddress, port i32, deviceId String, protocol i32, seen Packet) void {
+        if protocol < PacketProtocolVersion() {
+            values.Debug("nearby: ignoring " + deviceId + ", protocol " + format.I32(protocol) + " is too old")
+            return
+        }
+        if port < self.System().TcpPortMin() || port > self.System().TcpPortMax() return
+        if !self.Accept().Call(deviceId, seen) return
+        if self.Connecting().Has(deviceId) return
+        const current = values.ValueOr<Link>(self.Links().Get(deviceId), NoLink())
+        if !current.IsNull() && current.Open() && current.Address().Equal(address) return
+        const owner = self.Clone()
+        const address2 = address.Clone()
+        const deviceId2 = strings.Copy(deviceId)
+        fibers.Start(fn() void capture($owner, $address2, port, $deviceId2, protocol) {
+            owner.ConnectTo(address2, port, deviceId2, protocol)
+        })
+    }
+
+    fn ConnectTo(self, address InetAddress, port i32, deviceId String, protocol i32) void {
+        discard self.Connecting().Add(strings.Copy(deviceId))
+        var failure Option<values.Fault> = .None
+        while true {
+            const client = streams.NewSocketClient()
+            client.SetTimeout(10)
+            const got = client.Connect(streams.HostAddress(address.ToText(), values.UshortOfI32(port)), streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const socket = got.Clone()
+            LanProviderSetKeepalive(socket)
+            const hello = self.PublicIdentity().Call()
+            discard hello.SetString("targetDeviceId", deviceId)
+            discard hello.SetInt("targetProtocolVersion", i64.From(protocol))
+            discard hello.SetInt("tcpPort", i64.From(self.TcpPort()))
+            var written u64 = 0
+            var count i64 = 0
+            const got2 = socket.Output().WriteAll(values.OctetsOfText(hello.Serialize()), &count, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            written = values.UlongOfI64(count)
+            const trusted = self.Trust().Call(deviceId)
+            const got3 = TlsHandshake(socket, true, self.Own(), trusted, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const tls = got3.Clone()
+            socket.SetTimeout(0)
+            const done = self.Finish(tls, address, deviceId, protocol, false) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: connecting to " + deviceId + " failed: " + e.Message)
+            }
+            None: {}
+        }
+        discard self.Connecting().Remove(deviceId)
+    }
+
+    fn HandleIncoming(self, socket streams.IOStream) void {
+        var deviceId Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            LanProviderSetKeepalive(socket)
+            const remote = AddressFromText(socket.RemoteAddress())
+            const reader = socket.Input().Clone()
+            const cancel = streams.NewCancellable()
+            const cancel2 = cancel.Clone()
+            const t = sit.AddTimeoutSeconds(0, 5, fn() bool capture($cancel2) {
+                cancel2.Cancel()
+                return false
+            })
+            var len u64 = 0
+            var line Option<String> = .None
+            var left Option<values.Fault> = .None
+            while true {
+                const got = reader.ReadLine(cancel) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                line = cells.CopyOption(got)
+                break
+            }
+            if !cancel.IsCancelled() {
+                discard sit.RemoveSource(t)
+            }
+            match left {
+                Some(raised): {
+                    failure = .Some(raised)
+                    break
+                }
+                None: {}
+            }
+            if line.IsNone() {
+                failure = .Some(values.NewFault("GLib.IOError.CLOSED", "no identity"))
+                break
+            }
+            const got = PacketParse(cells.OrEmpty(line)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const packet = got.Clone()
+            if packet.PacketType() != PacketIdentity() {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", "not an identity packet"))
+                break
+            }
+            deviceId = packet.GetString("deviceId", .None)
+            if !PacketValidDeviceId(deviceId) || cells.IsText(deviceId, self.Config().DeviceId()) {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", "bad device id"))
+                break
+            }
+            const target = packet.GetString("targetDeviceId", .None)
+            if !target.IsNone() && !cells.IsText(target, self.Config().DeviceId()) {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", "meant for another device"))
+                break
+            }
+            const protocol = values.IntOfI64(packet.GetInt("protocolVersion", 0))
+            if protocol < PacketProtocolVersion() {
+                failure = .Some(values.NewFault("GLib.IOError.NOT_SUPPORTED", "protocol " + format.I32(protocol) + " is too old"))
+                break
+            }
+            if !self.Accept().Call(cells.OrEmpty(deviceId), packet) {
+                failure = .Some(values.NewFault("GLib.IOError.PERMISSION_DENIED", "not accepting unknown devices"))
+                break
+            }
+            if reader.Available() > 0 {
+                failure = .Some(values.NewFault("GLib.IOError.INVALID_DATA", "data before the TLS handshake"))
+                break
+            }
+            const trusted = self.Trust().Call(cells.OrEmpty(deviceId))
+            const got2 = TlsHandshake(socket, false, self.Own(), trusted, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const tls = got2.Clone()
+            const done = self.Finish(tls, remote, cells.OrEmpty(deviceId), protocol, false) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: incoming connection" + (" from " + cells.OrEmpty(deviceId) if !deviceId.IsNone() else "") + " refused: " + e.Message)
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got = socket.Close(streams.NoCancellable()) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    break
+                }
+            }
+            None: {}
+        }
+    }
+
+    fn Relayed(self, stream streams.IOStream, deviceId String, protocol i32, asServer bool) void {
+        const trusted = self.Trust().Call(deviceId)
+        var failure Option<values.Fault> = .None
+        while true {
+            if trusted.IsNone() {
+                failure = .Some(values.NewFault("GLib.IOError.PERMISSION_DENIED", "only paired devices come through the relay"))
+                break
+            }
+            const got = TlsHandshake(stream, asServer, self.Own(), trusted, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const tls = got.Clone()
+            const done = self.Finish(tls, AnyAddress(), deviceId, protocol, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: relayed connection from " + deviceId + " refused: " + e.Message)
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got = stream.Close(streams.NoCancellable()) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    break
+                }
+            }
+            None: {}
+        }
+    }
+
+    fn Finish(self, tls streams.IOStream, address InetAddress, deviceId String, protocol i32, relayed bool) Result<bool, values.Fault> {
+        var written u64 = 0
+        var count i64 = 0
+        const got = tls.Output().WriteAll(values.OctetsOfText(self.Identity().Call().Serialize()), &count, streams.NoCancellable()) else fault { return .Err(fault) }
+        written = values.UlongOfI64(count)
+        const reader = tls.Input().Clone()
+        const cancel = streams.NewCancellable()
+        const cancel2 = cancel.Clone()
+        const t = sit.AddTimeoutSeconds(0, 5, fn() bool capture($cancel2) {
+            cancel2.Cancel()
+            return false
+        })
+        var len u64 = 0
+        var line Option<String> = .None
+        var left Option<values.Fault> = .None
+        while true {
+            const got2 = reader.ReadLine(cancel) else fault {
+                left = .Some(fault)
+                break
+            }
+            line = cells.CopyOption(got2)
+            break
+        }
+        if !cancel.IsCancelled() {
+            discard sit.RemoveSource(t)
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        if line.IsNone() {
+            return .Err(values.NewFault("GLib.IOError.CLOSED", "no secure identity"))
+        }
+        const got2 = PacketParse(cells.OrEmpty(line)) else fault { return .Err(fault) }
+        const secure = got2.Clone()
+        if secure.PacketType() != PacketIdentity() {
+            return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "not an identity packet"))
+        }
+        if !cells.IsText(secure.GetString("deviceId", .None), deviceId) {
+            return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "device id changed during the handshake"))
+        }
+        if values.IntOfI64(secure.GetInt("protocolVersion", 0)) != protocol {
+            return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "protocol changed during the handshake"))
+        }
+        if PacketFilterName(secure.GetString("deviceName", .None)) == "" {
+            return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "no device name"))
+        }
+        const got3 = CertsCommonName(tls.PeerCertificate().Pem()) else fault { return .Err(fault) }
+        const cn = strings.Copy(got3)
+        if cn != deviceId {
+            return .Err(values.NewFault("GLib.IOError.PERMISSION_DENIED", "certificate is for " + cn))
+        }
+        const link = NewLink(deviceId, tls, address, secure)
+        link.SetRelayed(relayed)
+        self.Links().Set(strings.Copy(deviceId), link.Clone())
+        const owner = self.Clone()
+        discard link.OnClosed(fn() void capture($owner) { discard owner.ForgetLink() })
+        link.Start(reader)
+        self.EmitLinkReady(link)
+        .Ok(true)
+    }
+
+    fn ForgetLink(self, link Link) void {
+        if values.ValueOr<Link>(self.Links().Get(link.DeviceId()), NoLink()).Same(link) {
+            discard self.Links().Unset(link.DeviceId())
+        }
+    }
+}
+
+fn NoLanProvider() LanProvider { LanProvider { cell = cells.NullCell<lanProviderData>() } }
+
+fn lanProviderFields() lanProviderData {
+
+    lanProviderData {
+        tcp = streams.NoSocketListener()
+        udp = NoNetSocket()
+        ownValue = streams.NoCertificate()
+        identity = NoIdentityBuilder()
+        publicIdentity = NoIdentityBuilder()
+        trust = NoTrustLookup()
+        accept = NoAcceptPolicy()
+        connecting = cells.TextSet()
+        links = cells.TextMap<Link>(fn(value Link) Link { value.Clone() })
+        config = NoUserConfig()
+        system = NoSystemConfig()
+        tcpPort = 0
+        mdns = NoMdns()
+        linkReadyEvent = cells.NewSignal<Link>()
+    }
+}
+
+fn freshLanProvider() LanProvider {
+
+    LanProvider { cell = cells.NewCell(lanProviderFields()) }
+}
+
+fn NewLanProvider(config UserConfig, system SystemConfig, identity IdentityBuilder, publicIdentity IdentityBuilder, trust TrustLookup, accept AcceptPolicy) Result<LanProvider, values.Fault> {
+    const made = freshLanProvider()
+    made.SetConfig(config.Clone())
+    made.SetSystem(system.Clone())
+    made.SetIdentity(identity.Clone())
+    made.SetPublicIdentity(publicIdentity.Clone())
+    made.SetTrust(trust.Clone())
+    made.SetAccept(accept.Clone())
+    const got = TlsOwnCertificate(config) else fault { return .Err(fault) }
+    made.SetOwn(got.Clone())
+    .Ok(made)
+}
+
+fn LanProviderMaxIdentity() i32 { 8192 }
+
+fn LanProviderSetKeepalive(conn streams.IOStream) void {
+    SetKeepalive(conn.Descriptor())
+}
+
+/// Opens the socket that hears the identities of other devices.
+fn openUdp(provider LanProvider) Result<bool, values.Fault> {
+    const socket = NewDatagramSocket() else fault { return .Err(fault) }
+    socket.SetBroadcast(true)
+    const bound = socket.Bind(AnyAddress().ToText(), values.UshortOfI32(provider.System().UdpPort()), true) else fault {
+        socket.Close()
+        return .Err(fault)
+    }
+    discard bound
+    const owner = provider.Clone()
+    socket.OnReadable(fn() void capture($owner) { owner.ReceiveUdp() })
+    provider.SetUdp(socket)
+    .Ok(true)
+}

@@ -1,0 +1,18 @@
+package main
+
+import sinty
+import sinty.collections as col
+
+/// Keeps the objects of the service on the bus while it runs.
+@threadlocal
+var heldExports col.Vec<own sinty.Export> = col.NewVec<own sinty.Export>()
+
+fn holdExport($exported own sinty.Export) void {
+    var pending Option<own sinty.Export> = .Some($exported)
+    heldExports.Edit(fn(&all col.Vec<own sinty.Export>) void capture(&pending) {
+        match replace pending with .None {
+            Some(one): all.Push($one)
+            None: {}
+        }
+    })
+}

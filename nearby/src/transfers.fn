@@ -1,0 +1,279 @@
+package main
+
+import sinty.cells
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+enum Decision {
+    Undecided
+    Accepted
+    Declined
+}
+
+methods Decision {
+    fn Value(self) i32 {
+        match self {
+            Undecided: 0
+            Accepted: 1
+            Declined: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn DecisionOf(value i32) Decision {
+    if value == 1 return Decision.Accepted
+    if value == 2 return Decision.Declined
+    Decision.Undecided
+}
+
+struct incomingFileData {
+    id String
+    filename String
+    size i64
+    staging String
+    complete bool
+    failed bool
+    openAfter bool
+    finalPath String
+    cancellable streams.Cancellable
+}
+
+struct IncomingFile implements cells.Handle<IncomingFile> {
+    cell cells.Cell<incomingFileData>
+
+    fn Clone(self) IncomingFile { IncomingFile { cell = self.cell.Clone() } }
+
+    fn Same(self, other IncomingFile) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data incomingFileData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Filename(self) String { cells.Read(self.cell, fn(data incomingFileData) String { strings.Copy(data.filename) }) }
+
+    fn SetFilename(self, value String) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.filename = strings.Copy(value) }) }
+
+    fn Size(self) i64 { cells.Read(self.cell, fn(data incomingFileData) i64 { data.size }) }
+
+    fn SetSize(self, value i64) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.size = value }) }
+
+    fn Staging(self) String { cells.Read(self.cell, fn(data incomingFileData) String { strings.Copy(data.staging) }) }
+
+    fn SetStaging(self, value String) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.staging = strings.Copy(value) }) }
+
+    fn Complete(self) bool { cells.Read(self.cell, fn(data incomingFileData) bool { data.complete }) }
+
+    fn SetComplete(self, value bool) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.complete = value }) }
+
+    fn Failed(self) bool { cells.Read(self.cell, fn(data incomingFileData) bool { data.failed }) }
+
+    fn SetFailed(self, value bool) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.failed = value }) }
+
+    fn OpenAfter(self) bool { cells.Read(self.cell, fn(data incomingFileData) bool { data.openAfter }) }
+
+    fn SetOpenAfter(self, value bool) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.openAfter = value }) }
+
+    fn FinalPath(self) String { cells.Read(self.cell, fn(data incomingFileData) String { strings.Copy(data.finalPath) }) }
+
+    fn SetFinalPath(self, value String) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.finalPath = strings.Copy(value) }) }
+
+    fn Cancellable(self) streams.Cancellable { cells.Read(self.cell, fn(data incomingFileData) streams.Cancellable { data.cancellable.Clone() }) }
+
+    fn SetCancellable(self, value streams.Cancellable) void { self.cell.Edit(fn(&data incomingFileData) void capture(value) { data.cancellable = value.Clone() }) }
+}
+
+fn NoIncomingFile() IncomingFile { IncomingFile { cell = cells.NullCell<incomingFileData>() } }
+
+fn incomingFileFields() incomingFileData {
+
+    incomingFileData {
+        id = ""
+        filename = ""
+        size = 0
+        staging = ""
+        complete = false
+        failed = false
+        openAfter = false
+        finalPath = ""
+        cancellable = streams.NewCancellable()
+    }
+}
+
+fn freshIncomingFile() IncomingFile {
+
+    IncomingFile { cell = cells.NewCell(incomingFileFields()) }
+}
+
+fn NewIncomingFile(id String, filename String, size i64, staging String) IncomingFile {
+    const made = freshIncomingFile()
+    made.SetIdValue(strings.Copy(id))
+    made.SetFilename(strings.Copy(filename))
+    made.SetSize(size)
+    made.SetStaging(strings.Copy(staging))
+    made
+}
+
+struct incomingBatchData {
+    id String
+    deviceId String
+    decision Decision
+    notification u32
+    timeoutValue u32
+    files cells.List<IncomingFile>
+}
+
+struct IncomingBatch implements cells.Handle<IncomingBatch> {
+    cell cells.Cell<incomingBatchData>
+
+    fn Clone(self) IncomingBatch { IncomingBatch { cell = self.cell.Clone() } }
+
+    fn Same(self, other IncomingBatch) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data incomingBatchData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data incomingBatchData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn Decision(self) Decision { cells.Read(self.cell, fn(data incomingBatchData) Decision { data.decision }) }
+
+    fn SetDecision(self, value Decision) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.decision = value }) }
+
+    fn Notification(self) u32 { cells.Read(self.cell, fn(data incomingBatchData) u32 { data.notification }) }
+
+    fn SetNotification(self, value u32) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.notification = value }) }
+
+    fn Timeout(self) u32 { cells.Read(self.cell, fn(data incomingBatchData) u32 { data.timeoutValue }) }
+
+    fn SetTimeout(self, value u32) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.timeoutValue = value }) }
+
+    fn Files(self) cells.List<IncomingFile> { cells.Read(self.cell, fn(data incomingBatchData) cells.List<IncomingFile> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<IncomingFile>) void { self.cell.Edit(fn(&data incomingBatchData) void capture(value) { data.files = value.Clone() }) }
+
+    fn TotalSize(self) i64 {
+        var t i64 = 0
+        for f in self.Files().Items() {
+            t += values.MaxLong(0, f.Size())
+        }
+        return t
+    }
+}
+
+fn NoIncomingBatch() IncomingBatch { IncomingBatch { cell = cells.NullCell<incomingBatchData>() } }
+
+fn incomingBatchFields() incomingBatchData {
+
+    incomingBatchData {
+        id = ""
+        deviceId = ""
+        decision = Decision.Undecided
+        notification = 0
+        timeoutValue = 0
+        files = cells.Handles<IncomingFile>()
+    }
+}
+
+fn freshIncomingBatch() IncomingBatch {
+
+    IncomingBatch { cell = cells.NewCell(incomingBatchFields()) }
+}
+
+fn NewIncomingBatch(id String, deviceId String) IncomingBatch {
+    const made = freshIncomingBatch()
+    made.SetIdValue(strings.Copy(id))
+    made.SetDeviceId(strings.Copy(deviceId))
+    made
+}
+
+struct filesData {
+    made bool
+}
+
+struct Files implements cells.Handle<Files> {
+    cell cells.Cell<filesData>
+
+    fn Clone(self) Files { Files { cell = self.cell.Clone() } }
+
+    fn Same(self, other Files) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoFiles() Files { Files { cell = cells.NullCell<filesData>() } }
+
+fn filesFields() filesData {
+
+    filesData {
+        made = true
+    }
+}
+
+fn freshFiles() Files {
+
+    Files { cell = cells.NewCell(filesFields()) }
+}
+
+fn NewFiles() Files {
+    const made = freshFiles()
+    made
+}
+
+fn FilesStagingDir() String {
+    const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "nearby", "incoming"])
+    discard values.MakeDirectories(dir)
+    return dir
+}
+
+fn FilesIconDir() String {
+    const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "nearby", "icons"])
+    discard values.MakeDirectories(dir)
+    return dir
+}
+
+fn FilesSafeName(name Option<String>) String {
+    var n = values.BaseName(cells.Or(name, ""))
+    n = cells.Strip(values.Replaced(values.Replaced(values.Replaced(values.Replaced(n, "/", "_"), "\\", "_"), "\n", " "), "\r", " "))
+    while strings.StartsWith(n, ".") {
+        n = cells.Substring(n, 1, -1)
+    }
+    if n == "" || n == "." || n == ".." {
+        n = "file"
+    }
+    if cells.Length(n) > 200 {
+        n = cells.Substring(n, cells.Length(n) - 200, -1)
+    }
+    return n
+}
+
+fn FilesUniquePath(folder String, name String) String {
+    var path = values.JoinPath([strings.Copy(folder), strings.Copy(name)])
+    if !values.FileExists(path) return path
+    var stem = strings.Copy(name)
+    var ext = ""
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    if dot > 0 {
+        stem = cells.Substring(name, 0, dot)
+        ext = cells.Substring(name, dot, -1)
+    }
+    for i in range(1, 10000, 1) {
+        path = values.JoinPath([strings.Copy(folder), stem + " (" + format.I32(i) + ")" + ext])
+        if !values.FileExists(path) return strings.Copy(path)
+    }
+    return values.JoinPath([strings.Copy(folder), stem + " " + values.NewUuid() + ext])
+}

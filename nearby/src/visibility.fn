@@ -1,0 +1,167 @@
+package main
+
+import sinty.cells
+import sinty.values
+import sit
+import std.text as strings
+
+struct visibilityData {
+    expiry u32
+    config UserConfig
+    changedEvent cells.Signal<bool>
+}
+
+struct Visibility implements cells.Handle<Visibility> {
+    cell cells.Cell<visibilityData>
+
+    fn Clone(self) Visibility { Visibility { cell = self.cell.Clone() } }
+
+    fn Same(self, other Visibility) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Expiry(self) u32 { cells.Read(self.cell, fn(data visibilityData) u32 { data.expiry }) }
+
+    fn SetExpiry(self, value u32) void { self.cell.Edit(fn(&data visibilityData) void capture(value) { data.expiry = value }) }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data visibilityData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data visibilityData) void capture(value) { data.config = value.Clone() }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data visibilityData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data visibilityData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data visibilityData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data visibilityData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Mode(self) String {
+        return self.Config().Visibility()
+    }
+
+    fn EveryoneUntil(self) i64 {
+        return self.Config().VisibilityUntil() if self.Config().Visibility() == VisibilityEveryone() else 0
+    }
+
+    fn EveryoneValue(self) bool {
+        return self.Config().Visibility() == VisibilityEveryone()
+    }
+
+    fn ContactsValue(self) bool {
+        return self.Config().Visibility() == VisibilityContacts() || self.EveryoneValue()
+    }
+
+    fn OwnDevices(self) bool {
+        return self.Config().Visibility() != VisibilityNobody()
+    }
+
+    fn Start(self) void {
+        if self.Config().Visibility() == VisibilityEveryone() {
+            const left = self.Config().VisibilityUntil() - values.RealMicros() / 1000000
+            if left <= 0 {
+                self.EndEveryone()
+            } else {
+                self.Arm(left)
+            }
+        }
+    }
+
+    fn ApplyMode(self, wanted String) bool {
+        if !VisibilityValid(wanted) return false
+        if self.Expiry() != 0 {
+            discard sit.RemoveSource(self.Expiry())
+        }
+        self.SetExpiry(0)
+        if wanted == VisibilityEveryone() {
+            if self.Config().Visibility() != VisibilityEveryone() {
+                self.Config().SetVisibilityAfter(self.Config().Visibility())
+            }
+            self.Config().SetVisibility(VisibilityEveryone())
+            self.Config().SetVisibilityUntil(values.RealMicros() / 1000000 + VisibilityEveryoneSeconds())
+            self.Arm(VisibilityEveryoneSeconds())
+        } else {
+            self.Config().SetVisibility(strings.Copy(wanted))
+            self.Config().SetVisibilityUntil(0)
+            self.Config().SetVisibilityAfter(strings.Copy(wanted))
+        }
+        self.Save()
+        self.EmitChanged()
+        return true
+    }
+
+    fn Arm(self, seconds i64) void {
+        const owner = self.Clone()
+        self.SetExpiry(sit.AddTimeoutSeconds(0, values.UintOfI64(values.ClampI64(seconds, 1, VisibilityEveryoneSeconds())), fn() bool capture($owner) {
+            owner.SetExpiry(0)
+            owner.EndEveryone()
+            return false
+        }))
+    }
+
+    fn EndEveryone(self) void {
+        const back = self.Config().VisibilityAfter()
+        self.Config().SetVisibility(strings.Copy(back) if VisibilityValid(back) && back != VisibilityEveryone() else VisibilityContacts())
+        self.Config().SetVisibilityUntil(0)
+        self.Save()
+        self.EmitChanged()
+    }
+
+    fn Save(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Config().Save() else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot save visibility: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoVisibility() Visibility { Visibility { cell = cells.NullCell<visibilityData>() } }
+
+fn visibilityFields() visibilityData {
+
+    visibilityData {
+        expiry = 0
+        config = NoUserConfig()
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshVisibility() Visibility {
+
+    Visibility { cell = cells.NewCell(visibilityFields()) }
+}
+
+fn NewVisibility(config UserConfig) Visibility {
+    const made = freshVisibility()
+    made.SetConfig(config.Clone())
+    made
+}
+
+fn VisibilityNobody() String { "nobody" }
+
+fn VisibilityDevices() String { "devices" }
+
+fn VisibilityContacts() String { "contacts" }
+
+fn VisibilityEveryone() String { "everyone" }
+
+fn VisibilityEveryoneSeconds() i64 { 600 }
+
+fn VisibilityValid(mode String) bool {
+    return mode == VisibilityNobody() || mode == VisibilityDevices() || mode == VisibilityContacts() || mode == VisibilityEveryone()
+}

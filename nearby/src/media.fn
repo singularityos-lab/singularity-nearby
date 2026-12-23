@@ -1,0 +1,279 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.numeric
+import sinty.values
+import std.format
+import std.text as strings
+
+struct localMediaData {
+    bus appcore.BusLink
+    owners cells.Map<String, String>
+    busNames cells.Map<String, String>
+    changedEvent cells.Signal<String>
+}
+
+struct LocalMedia implements cells.Handle<LocalMedia> {
+    cell cells.Cell<localMediaData>
+
+    fn Clone(self) LocalMedia { LocalMedia { cell = self.cell.Clone() } }
+
+    fn Same(self, other LocalMedia) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Bus(self) appcore.BusLink { cells.Read(self.cell, fn(data localMediaData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data localMediaData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Owners(self) cells.Map<String, String> { cells.Read(self.cell, fn(data localMediaData) cells.Map<String, String> { data.owners.Clone() }) }
+
+    fn SetOwners(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data localMediaData) void capture(value) { data.owners = value.Clone() }) }
+
+    fn BusNames(self) cells.Map<String, String> { cells.Read(self.cell, fn(data localMediaData) cells.Map<String, String> { data.busNames.Clone() }) }
+
+    fn SetBusNames(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data localMediaData) void capture(value) { data.busNames = value.Clone() }) }
+
+    fn OnChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data localMediaData) cells.Signal<String> { data.changedEvent.Clone() }).Connect($handler) }
+
+    fn EmitChanged(self, player String) void { cells.Read(self.cell, fn(data localMediaData) cells.Signal<String> { data.changedEvent.Clone() }).Emit(player) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data localMediaData) cells.Signal<String> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data localMediaData) cells.Signal<String> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Refresh(self) cells.List<String> {
+        self.Owners().Clear()
+        self.BusNames().Clear()
+        var result = cells.Texts()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().Call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", appcore.NoVariant(), "(as)", 3000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            const all = reply.GetChildValue(0).GetStrv()
+            for n in all.Items() {
+                if !strings.StartsWith(n, LocalMediaPrefix()) continue
+                var identity = cells.Substring(n, cells.Length(LocalMediaPrefix()), -1)
+                var owner = strings.Copy(n)
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got2 = self.Bus().Call(n, LocalMediaPath(), "org.freedesktop.DBus.Properties", "Get", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString("org.mpris.MediaPlayer2"), appcore.VariantString("Identity")])), "(v)", 2000) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    const idReply = got2.Clone()
+                    const v = idReply.GetChildValue(0).GetVariant()
+                    if v.IsOfType("s") && v.GetString() != "" {
+                        identity = v.GetString()
+                    }
+                    const got3 = self.Bus().Call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(n)])), "(s)", 2000) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    const ownerReply = got3.Clone()
+                    owner = ownerReply.GetChildValue(0).GetString()
+                    break
+                }
+                var unique = strings.Copy(identity)
+                var i = 2
+                while self.Owners().Has(unique) {
+                    const before = i
+                    i += 1
+                    unique = identity + " " + format.I32(before)
+                }
+                self.Owners().Set(strings.Copy(unique), strings.Copy(owner))
+                self.BusNames().Set(strings.Copy(unique), strings.Copy(n))
+                result.Add(strings.Copy(unique))
+            }
+            break
+        }
+        return result.Copy()
+    }
+
+    fn BusName(self, player String) Option<String> {
+        return self.BusNames().Get(player)
+    }
+
+    fn NowPlaying(self, player String) Packet {
+        var n = self.BusName(player)
+        if n.IsNone() {
+            discard self.Refresh()
+            n = self.BusName(player)
+        }
+        if n.IsNone() return NoPacket()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().Call(cells.OrEmpty(n), LocalMediaPath(), "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(LocalMediaPlayer())])), "(a{sv})", 3000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            const props = reply.GetChildValue(0)
+            const p = NewPacket(PacketMpris(), jsondoc.NoObject())
+            discard p.SetString("player", player)
+            const meta = props.LookupValue("Metadata", "")
+            var title = ""
+            var artist = ""
+            var album = ""
+            var length i64 = 0
+            if !meta.IsNull() {
+                const t = meta.LookupValue("xesam:title", "s")
+                if !t.IsNull() {
+                    title = t.GetString()
+                }
+                const a = meta.LookupValue("xesam:artist", "as")
+                if !a.IsNull() {
+                    artist = cells.Join(", ", a.GetStrv())
+                }
+                const al = meta.LookupValue("xesam:album", "s")
+                if !al.IsNull() {
+                    album = al.GetString()
+                }
+                const len = meta.LookupValue("mpris:length", "")
+                if !len.IsNull() && len.IsOfType("x") {
+                    length = len.GetInt64() / 1000
+                } else {
+                    if !len.IsNull() && len.IsOfType("t") {
+                        length = values.LongOfU64(len.GetUint64() / 1000)
+                    }
+                }
+            }
+            discard p.SetString("title", title)
+            discard p.SetString("artist", artist)
+            discard p.SetString("album", album)
+            discard p.SetInt("length", length)
+            const status = props.LookupValue("PlaybackStatus", "s")
+            discard p.SetBool("isPlaying", !status.IsNull() && status.GetString() == "Playing")
+            discard p.SetBool("canPause", LocalMediaBoolProp(props, "CanPause"))
+            discard p.SetBool("canPlay", LocalMediaBoolProp(props, "CanPlay"))
+            discard p.SetBool("canGoNext", LocalMediaBoolProp(props, "CanGoNext"))
+            discard p.SetBool("canGoPrevious", LocalMediaBoolProp(props, "CanGoPrevious"))
+            discard p.SetBool("canSeek", LocalMediaBoolProp(props, "CanSeek"))
+            const pos = props.LookupValue("Position", "x")
+            discard p.SetInt("pos", pos.GetInt64() / 1000 if !pos.IsNull() else 0)
+            const vol = props.LookupValue("Volume", "d")
+            discard p.SetInt("volume", values.LongOfF64(vol.GetDouble() * 100.0) if !vol.IsNull() else 100)
+            return p
+        }
+        match failure {
+            Some(e): {
+                return NoPacket()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Control(self, request Packet) void {
+        const player = request.GetString("player", .Some(""))
+        var n = self.BusName(cells.OrEmpty(player))
+        if n.IsNone() {
+            discard self.Refresh()
+            n = self.BusName(cells.OrEmpty(player))
+        }
+        if n.IsNone() return
+        var failure Option<values.Fault> = .None
+        while true {
+            const actionValue = request.GetString("action", .None)
+            if !actionValue.IsNone() && LocalMediaActions().Contains(cells.OrEmpty(actionValue)) {
+                const got = self.Bus().Call(cells.OrEmpty(n), LocalMediaPath(), LocalMediaPlayer(), cells.OrEmpty(actionValue), appcore.NoVariant(), "", 3000) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            if request.Has("setVolume") {
+                const vol = values.RealOfI64(request.GetInt("setVolume", 100)) / 100.0
+                const got = self.Bus().Call(cells.OrEmpty(n), LocalMediaPath(), "org.freedesktop.DBus.Properties", "Set", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(LocalMediaPlayer()), appcore.VariantString("Volume"), appcore.VariantVariant(appcore.VariantDouble(numeric.Clamp(vol, 0.0, 1.0)))])), "", 3000) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            if request.Has("Seek") {
+                const got = self.Bus().Call(cells.OrEmpty(n), LocalMediaPath(), LocalMediaPlayer(), "Seek", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantInt64(request.GetInt("Seek", 0))])), "", 3000) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: media control: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoLocalMedia() LocalMedia { LocalMedia { cell = cells.NullCell<localMediaData>() } }
+
+fn localMediaFields() localMediaData {
+
+    localMediaData {
+        bus = appcore.NoBusLink()
+        owners = cells.TextTable()
+        busNames = cells.TextTable()
+        changedEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshLocalMedia() LocalMedia {
+
+    LocalMedia { cell = cells.NewCell(localMediaFields()) }
+}
+
+fn NewLocalMedia(bus appcore.BusLink) LocalMedia {
+    const made = freshLocalMedia()
+    made.SetBus(bus.Clone())
+    const owner2 = made.Clone()
+    discard WatchSignal(bus, .None, .Some("org.freedesktop.DBus.Properties"), .Some("PropertiesChanged"), .Some(LocalMediaPath()), .Some(LocalMediaPlayer()), true, fn(c appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void capture($owner2) {
+        const table = owner2.Owners()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if cells.IsText(sender, entry) {
+                owner2.EmitChanged(key)
+                return
+            }
+        }
+        const owner = owner2.Clone()
+        const sender2 = cells.CopyOption(sender)
+        fibers.Start(fn() void capture($owner, $sender2) {
+            const outcome = owner.Refresh()
+            discard outcome
+            const table2 = owner.Owners()
+            for key2 in table2.Keys().Items() {
+                const entry2 = table2.At(key2)
+                if cells.IsText(sender2, entry2) {
+                    owner.EmitChanged(key2)
+                }
+            }
+        })
+    })
+    made
+}
+
+fn LocalMediaPrefix() String { "org.mpris.MediaPlayer2." }
+
+fn LocalMediaPath() String { "/org/mpris/MediaPlayer2" }
+
+fn LocalMediaPlayer() String { "org.mpris.MediaPlayer2.Player" }
+
+@threadlocal
+var localMediaActionsKept cells.List<String> = cells.TextsOf(["Play", "Pause", "PlayPause", "Next", "Previous", "Stop"])
+
+fn LocalMediaActions() cells.List<String> { localMediaActionsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn LocalMediaBoolProp(props appcore.Variant, key String) bool {
+    const v = props.LookupValue(key, "b")
+    return !v.IsNull() && v.GetBoolean()
+}

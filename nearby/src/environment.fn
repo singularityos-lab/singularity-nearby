@@ -1,0 +1,147 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit.gio
+import gvariant
+import std.text as strings
+import texts
+
+extern c fn userNumber() u32 as getuid
+extern c fn resolveHost(name *const u8) *u8 as nearby_resolve_host
+extern c fn privateFile(path *const u8) i32 as nearby_private_file
+
+fn usualRelay() String { "wss://relay.sinty.dev" }
+
+fn usualConfigDirectory() String { "/etc" }
+
+/// Reads a value the installation left for the service, or the usual one.
+fn installedValue(key String, usual String) String {
+    for folder in values.SystemDataDirectories().Items() {
+        const path = values.JoinPath([strings.Copy(folder), "singularity", "nearby", "install.conf"])
+        if !values.FileExists(path) { continue }
+        const file = platform.NewKeyFile()
+        const loaded = file.LoadFromFile(path, 0) else { continue }
+        discard loaded
+        const found = file.GetString("Install", key) else { continue }
+        return found
+    }
+    strings.Copy(usual)
+}
+
+/// Returns the relay used when nothing else sets one.
+fn DefaultRelay() String { installedValue("Relay", usualRelay()) }
+
+/// Returns the directory of the system settings the service was installed with.
+fn ConfigDirectory() String { installedValue("ConfigDirectory", usualConfigDirectory()) }
+
+/// Returns the directories of the system settings, the first wins.
+fn SystemConfigDirectories() cells.List<String> {
+    const set = cells.OrEmpty(values.EnvironmentText("XDG_CONFIG_DIRS"))
+    cells.Split(set if set != "" else "/etc/xdg", ":", 0)
+}
+
+/// Returns the directory where programs keep their state.
+fn UserStateDirectory() String {
+    const set = cells.OrEmpty(values.EnvironmentText("XDG_STATE_HOME"))
+    set if set != "" else values.JoinPath([values.HomeDirectory(), ".local", "state"])
+}
+
+/// Returns the name of this computer.
+fn HostName() String {
+    const data = values.ReadFile("/proc/sys/kernel/hostname") else { return "localhost" }
+    cells.Strip(data.Text())
+}
+
+/// Returns the number of the person that runs the service.
+fn UserNumber() u32 {
+    // SAFETY: getuid has no arguments and cannot fail.
+    unsafe { return userNumber() }
+}
+
+fn VariantByte(value u8) appcore.Variant { appcore.VariantOf(gvariant.Byte(u64.From(value))) }
+
+fn VariantObjectPath(value String) appcore.Variant { appcore.VariantOf(gvariant.ObjectPath(value)) }
+
+/// Reads a list of numbers of a settings file.
+fn integerList(file platform.KeyFile, group String, key String) cells.List<i32> {
+    const found = cells.NewList<i32>(fn(value i32) i32 { value }, fn(left i32, right i32) bool { left == right })
+    const list = file.GetString(group, key) else { return found }
+    for part in cells.Split(list, ";", 0).Items() {
+        const word = cells.Strip(part)
+        if word != "" { found.Add(numeric.ParseInt(word)) }
+    }
+    found
+}
+
+/// Finds a program like the shell does.
+fn FindProgram(name String) Option<String> {
+    if name == "" { return .None }
+    if strings.Contains(name, "/") {
+        if values.IsExecutable(name) && !values.IsDirectory(name) { return .Some(strings.Copy(name)) }
+        return .None
+    }
+    const set = cells.OrEmpty(values.EnvironmentText("PATH"))
+    for folder in cells.Split(set if set != "" else "/bin:/usr/bin:.", ":", 0).Items() {
+        const path = values.JoinPath([strings.Copy(folder) if folder != "" else ".", strings.Copy(name)])
+        if values.IsExecutable(path) && !values.IsDirectory(path) { return .Some(path) }
+    }
+    .None
+}
+
+/// An installed application.
+struct AppEntry {
+    found bool
+    program String
+    name String
+
+    fn IsNull(self) bool { !self.found }
+
+    fn GetExecutable(self) String { strings.Copy(self.program) }
+
+    fn GetDisplayName(self) String { strings.Copy(self.name) }
+}
+
+/// Finds an installed application from the name of its desktop file.
+fn FindAppInfo(id String) AppEntry {
+    const info = gio.NewDesktopAppInfo(id) else { return AppEntry { found = false program = "" name = "" } }
+    const program = info.GetExecutable() else { "" }
+    AppEntry { found = true program = program name = info.GetDisplayName() }
+}
+
+/// Returns the keyboard layouts of the desktop, or nothing when they are not known.
+fn KeyboardLayoutSetting() String {
+    const keys = sinty.SchemaKeys("dev.sinty.desktop")
+    var known = false
+    var index = 0
+    while index < keys.Len() {
+        if strings.Equal(keys.At(index), "xkb-layout") { known = true }
+        index += 1
+    }
+    if !known { return "" }
+    appcore.NewSettings("dev.sinty.desktop").GetString("xkb-layout")
+}
+
+/// Returns the first address of a computer name.
+fn ResolveHost(name String) InetAddress {
+    // SAFETY: the name is a live text during the call and the answer is a new text or nothing.
+    unsafe {
+        const found = resolveHost(texts.NewCText(name).Pointer())
+        return AddressFromText(texts.TextFromMalloc(found)) if !isNull(found) else NoInetAddress()
+    }
+}
+
+/// Writes a file anew that only its owner may read.
+fn ReplacePrivately(path String) Result<streams.OutputStream, values.Fault> {
+    // SAFETY: the path is a live text during the call.
+    unsafe {
+        const code = privateFile(texts.NewCText(path).Pointer())
+        if code != 0 { return .Err(networkFault(code, "Error opening file “" + path + "”")) }
+    }
+    streams.ReplaceFile(path)
+}

@@ -1,0 +1,3 @@
+[Install]
+Relay=@DEFAULT_RELAY@
+ConfigDirectory=@SYSCONFDIR@

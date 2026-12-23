@@ -1,0 +1,1055 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct stillWaitingData {
+    run fn() bool
+}
+
+struct StillWaiting implements cells.Handle<StillWaiting> {
+    cell cells.Cell<stillWaitingData>
+
+    fn Clone(self) StillWaiting { StillWaiting { cell = self.cell.Clone() } }
+
+    fn Same(self, other StillWaiting) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) bool { cells.Read(self.cell, fn(data stillWaitingData) bool { runStillWaiting(data.run) }) }
+}
+
+fn NoStillWaiting() StillWaiting { StillWaiting { cell = cells.NullCell<stillWaitingData>() } }
+
+fn NewStillWaiting($run fn() bool) StillWaiting { StillWaiting { cell = cells.NewCell<stillWaitingData>(stillWaitingData { run = run }) } }
+
+fn runStillWaiting(call fn() bool) bool { call() }
+
+struct quickShareData {
+    listener streams.SocketListener
+    mdns NetSocket
+    announceSource u32
+    endpointRandom values.Octets
+    peers cells.Map<String, ForeignPeer>
+    port i32
+    wantedPort i32
+    endpointId String
+}
+
+struct QuickShare implements cells.Handle<QuickShare> {
+    base ForeignProtocol
+    cell cells.Cell<quickShareData>
+
+    fn Clone(self) QuickShare { QuickShare { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other QuickShare) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Listener(self) streams.SocketListener { cells.Read(self.cell, fn(data quickShareData) streams.SocketListener { data.listener.Clone() }) }
+
+    fn SetListener(self, value streams.SocketListener) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.listener = value.Clone() }) }
+
+    fn Mdns(self) NetSocket { cells.Read(self.cell, fn(data quickShareData) NetSocket { data.mdns.Clone() }) }
+
+    fn SetMdns(self, value NetSocket) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.mdns = value.Clone() }) }
+
+    fn AnnounceSource(self) u32 { cells.Read(self.cell, fn(data quickShareData) u32 { data.announceSource }) }
+
+    fn SetAnnounceSource(self, value u32) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.announceSource = value }) }
+
+    fn EndpointRandom(self) values.Octets { cells.Read(self.cell, fn(data quickShareData) values.Octets { data.endpointRandom.Clone() }) }
+
+    fn SetEndpointRandom(self, value values.Octets) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.endpointRandom = value.Clone() }) }
+
+    fn Peers(self) cells.Map<String, ForeignPeer> { cells.Read(self.cell, fn(data quickShareData) cells.Map<String, ForeignPeer> { data.peers.Clone() }) }
+
+    fn SetPeers(self, value cells.Map<String, ForeignPeer>) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.peers = value.Clone() }) }
+
+    fn Port(self) i32 { cells.Read(self.cell, fn(data quickShareData) i32 { data.port }) }
+
+    fn SetPort(self, value i32) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.port = value }) }
+
+    fn WantedPort(self) i32 { cells.Read(self.cell, fn(data quickShareData) i32 { data.wantedPort }) }
+
+    fn SetWantedPort(self, value i32) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.wantedPort = value }) }
+
+    fn EndpointId(self) String { cells.Read(self.cell, fn(data quickShareData) String { strings.Copy(data.endpointId) }) }
+
+    fn SetEndpointId(self, value String) void { self.cell.Edit(fn(&data quickShareData) void capture(value) { data.endpointId = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return "quickshare"
+    }
+
+    fn Start(self) bool {
+        const listener = streams.ListenOnPort(values.UshortOfI32(self.WantedPort())) else e {
+            values.Warn("quickshare: cannot listen: " + e.Message)
+            self.SetListener(streams.NoSocketListener())
+            return false
+        }
+        self.SetPort(listener.Port())
+        const owner = self.Clone()
+        listener.Serve(fn(conn streams.IOStream) void capture($owner) { owner.Serve(conn) })
+        self.SetListener(listener)
+        self.OpenMdns()
+        self.VisibilityChanged()
+        true
+    }
+
+    fn Stop(self) void {
+        if self.AnnounceSource() != 0 { discard sit.RemoveSource(self.AnnounceSource()) }
+        self.SetAnnounceSource(0)
+        if !self.Listener().IsNull() { self.Listener().Stop() }
+        self.SetListener(streams.NoSocketListener())
+        self.Mdns().Close()
+        self.SetMdns(NoNetSocket())
+    }
+
+    fn VisibilityChanged(self) void {
+        if self.AnnounceSource() != 0 {
+            discard sit.RemoveSource(self.AnnounceSource())
+        }
+        self.SetAnnounceSource(0)
+        if !self.base.Host().VisibleToEveryone() {
+            self.SendMdns(self.BuildAnswer(0))
+            return
+        }
+        self.SendMdns(self.BuildAnswer(120))
+        const owner = self.Clone()
+        self.SetAnnounceSource(sit.AddTimeoutSeconds(0, 60, fn() bool capture($owner) {
+            owner.SendMdns(owner.BuildAnswer(120))
+            return true
+        }))
+    }
+
+    fn Scan(self) void {
+        const b = values.NewOctets(0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 1)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        DnsNameWrite(b, QuickShareService())
+        QuickSharePut16(b, 12)
+        QuickSharePut16(b, 1)
+        self.SendMdns(b)
+    }
+
+    fn EndpointInfo(self) values.Octets {
+        const t = self.base.Host().OwnType()
+        const kind = QuickShareDevicePhone() if t == "phone" else (QuickShareDeviceTablet() if t == "tablet" else QuickShareDeviceComputer())
+        const b = values.NewOctets(0)
+        b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfI32(values.ShlI32(kind, 1)))]))
+        b.AddAll(self.EndpointRandom())
+        const name = values.OctetsOfText(self.base.Host().OwnName())
+        const len = numeric.MinInt(name.Size(), 255)
+        b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfI32(len))]))
+        b.AddAll(name.Slice(0, len))
+        return b.Copy()
+    }
+
+    fn InstanceName(self) String {
+        const b = values.NewOctets(0)
+        b.AddAll(values.OctetsOfInts([0x23]))
+        b.AddAll(values.OctetsOfText(self.EndpointId()))
+        b.AddAll(values.OctetsOfInts([0xFC, 0x9F, 0x5E, 0x00, 0x00]))
+        return QuickShareWireBase64url(b)
+    }
+
+    fn RecordHeader(self, b values.Octets, name String, typeValue u16, flush bool, ttl u32) void {
+        DnsNameWrite(b, name)
+        QuickSharePut16(b, typeValue)
+        QuickSharePut16(b, 0x8001 if flush else 0x0001)
+        QuickSharePut32(b, ttl)
+    }
+
+    fn HostLabel(self) String {
+        return "sinty-" + values.Down(self.EndpointId()) + ".local"
+    }
+
+    fn BuildAnswer(self, ttl u32) values.Octets {
+        var addresses = cells.Texts()
+        for entry in NetifList().Items() {
+            addresses.Add(cells.Split(entry, "\t", 0).At(1))
+        }
+        const inst = self.InstanceName() + "." + QuickShareService()
+        const b = values.NewOctets(0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0x8400)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 3)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, values.UshortOfI32(addresses.Size()))
+        self.RecordHeader(b, QuickShareService(), 12, false, ttl)
+        const ptr = values.NewOctets(0)
+        DnsNameWrite(ptr, inst)
+        QuickSharePut16(b, values.UshortOfI32(ptr.Size()))
+        b.AddAll(ptr)
+        self.RecordHeader(b, inst, 33, true, ttl)
+        const srv = values.NewOctets(0)
+        QuickSharePut16(srv, 0)
+        QuickSharePut16(srv, 0)
+        QuickSharePut16(srv, values.UshortOfI32(self.Port()))
+        DnsNameWrite(srv, self.HostLabel())
+        QuickSharePut16(b, values.UshortOfI32(srv.Size()))
+        b.AddAll(srv)
+        self.RecordHeader(b, inst, 16, true, ttl)
+        const txt = values.NewOctets(0)
+        const item = "n=" + QuickShareWireBase64url(self.EndpointInfo())
+        const len = values.ByteOfI32(numeric.MinInt(cells.Length(item), 255))
+        txt.AddAll(values.OctetsOfInts([i32.From(len)]))
+        txt.AddAll(values.OctetsOfText(item).Slice(0, i32.From(len)))
+        QuickSharePut16(b, values.UshortOfI32(txt.Size()))
+        b.AddAll(txt)
+        for a in addresses.Items() {
+            self.RecordHeader(b, self.HostLabel(), 1, true, ttl)
+            QuickSharePut16(b, 4)
+            b.AddAll(AddressFromText(a).ToBytes().Slice(0, 4))
+        }
+        return b
+    }
+
+    fn OpenMdns(self) void {
+        const socket = ListenToGroup(QuickShareGroup(), QuickShareMdnsPort(), 1) else e {
+            values.Warn("quickshare: mDNS: " + e.Message)
+            self.SetMdns(NoNetSocket())
+            return
+        }
+        const owner = self.Clone()
+        socket.OnReadable(fn() void capture($owner) { owner.ReceiveMdns() })
+        self.SetMdns(socket)
+    }
+
+    fn SendMdns(self, b values.Octets) void {
+        if self.Mdns().IsNull() return
+        var sent = false
+        for entry in NetifList().Items() {
+            const f = cells.Split(entry, "\t", 0)
+            match SendOnce(f.At(1), 0, Reach { Ttl = 255 Loopback = true }, QuickShareGroup(), QuickShareMdnsPort(), b) {
+                Ok(done): { sent = sent || done }
+                Err(e): { values.Debug("quickshare: mDNS on " + f.At(0) + ": " + e.Message) }
+            }
+        }
+        if sent return
+        match self.Mdns().SendTo(QuickShareGroup(), QuickShareMdnsPort(), b) {
+            Ok(done): { discard done }
+            Err(e): { values.Debug("quickshare: mDNS: " + e.Message) }
+        }
+    }
+
+    fn ReceiveMdns(self) void {
+        const got = self.Mdns().Receive(9000) else { return }
+        if got.Sender.IsNull() || got.Data.Size() < 12 return
+        self.ParseMdns(got.Data, got.Sender)
+    }
+
+    fn ParseMdns(self, d values.Octets, sender InetAddress) void {
+        const flags = QuickShareGet16(d, 2)
+        const qd = i32.From(QuickShareGet16(d, 4))
+        const an = i32.From(QuickShareGet16(d, 6)) + i32.From(QuickShareGet16(d, 8)) + i32.From(QuickShareGet16(d, 10))
+        var p = 12
+        var asked = false
+        for i in range(0, qd, 1) {
+            const name = DnsNameRead(d, &p)
+            if name.IsNone() || p + 4 > d.Size() return
+            const qtype = QuickShareGet16(d, p)
+            p += 4
+            if values.Down(cells.OrEmpty(name)) == QuickShareService() && (i32.From(qtype) == 12 || i32.From(qtype) == 255) {
+                asked = true
+            }
+        }
+        if (i32.From(flags) & 0x8000) == 0 {
+            if asked && self.base.Host().VisibleToEveryone() {
+                self.SendMdns(self.BuildAnswer(120))
+            }
+            return
+        }
+        const ports = cells.TextMap<i32>(fn(value i32) i32 { value })
+        const targets = cells.TextTable()
+        const infos = cells.TextTable()
+        const ttls = cells.TextMap<u32>(fn(value u32) u32 { value })
+        const hosts = cells.TextTable()
+        const instances = cells.Texts()
+        for i in range(0, an, 1) {
+            const name = DnsNameRead(d, &p)
+            if name.IsNone() || p + 10 > d.Size() return
+            const typeValue = QuickShareGet16(d, p)
+            const ttl = (((u32.From(d.At(p + 4)) << 24) | (u32.From(d.At(p + 5)) << 16)) | (u32.From(d.At(p + 6)) << 8)) | u32.From(d.At(p + 7))
+            const rdlen = i32.From(QuickShareGet16(d, p + 8))
+            p += 10
+            if p + rdlen > d.Size() return
+            const rd = p
+            if i32.From(typeValue) == 12 && values.Down(cells.OrEmpty(name)) == QuickShareService() {
+                var q = rd
+                const target = DnsNameRead(d, &q)
+                if !target.IsNone() {
+                    instances.Add(cells.OrEmpty(target))
+                    ttls.Set(values.Down(cells.OrEmpty(target)), ttl)
+                }
+            } else {
+                if i32.From(typeValue) == 33 && rdlen >= 7 {
+                    ports.Set(values.Down(cells.OrEmpty(name)), i32.From(QuickShareGet16(d, rd + 4)))
+                    var q = rd + 6
+                    const target = DnsNameRead(d, &q)
+                    if !target.IsNone() {
+                        targets.Set(values.Down(cells.OrEmpty(name)), values.Down(cells.OrEmpty(target)))
+                    }
+                    if !instances.Contains(cells.OrEmpty(name)) {
+                        instances.Add(cells.OrEmpty(name))
+                    }
+                    ttls.Set(values.Down(cells.OrEmpty(name)), ttl)
+                } else {
+                    if i32.From(typeValue) == 16 {
+                        var q = rd
+                        while q < rd + rdlen {
+                            const len = i32.From(d.At(q))
+                            if q + 1 + len > rd + rdlen break
+                            const item = values.ValidText(d.Slice(q + 1, q + 1 + len).Text())
+                            if strings.StartsWith(item, "n=") {
+                                infos.Set(values.Down(cells.OrEmpty(name)), cells.Substring(item, 2, -1))
+                            }
+                            q += 1 + len
+                        }
+                    } else {
+                        if i32.From(typeValue) == 1 && rdlen == 4 {
+                            hosts.Set(values.Down(cells.OrEmpty(name)), format.U8(d.At(rd)) + "." + format.U8(d.At(rd + 1)) + "." + format.U8(d.At(rd + 2)) + "." + format.U8(d.At(rd + 3)))
+                        }
+                    }
+                }
+            }
+            p += rdlen
+        }
+        for inst in instances.Items() {
+            const key = values.Down(inst)
+            if !strings.EndsWith(key, "." + QuickShareService()) continue
+            const label = cells.Substring(inst, 0, cells.Length(inst) - cells.Length(QuickShareService()) - 1)
+            if label == self.InstanceName() continue
+            const raw = QuickShareWireUnbase64url(label)
+            if raw.IsNull() || raw.Size() < 8 || i32.From(raw.At(0)) != 0x23 || i32.From(raw.At(5)) != 0xFC || i32.From(raw.At(6)) != 0x9F || i32.From(raw.At(7)) != 0x5E continue
+            const endpoint = values.ValidText(raw.Slice(1, 5).Text())
+            const pid = "quickshare:" + endpoint
+            if ttls.Has(key) && values.ValueOr<u32>(ttls.Get(key), 0) == 0 {
+                discard self.Peers().Unset(pid)
+                continue
+            }
+            if !ports.Has(key) || !infos.Has(key) {
+                self.QueryInstance(inst)
+                continue
+            }
+            const info = QuickShareWireUnbase64url(cells.OrEmpty(infos.Get(key)))
+            if info.IsNull() continue
+            var name Option<String> = .None
+            var kind Option<String> = .None
+            var result String = ""
+            var result2 String = ""
+            const outcome = QuickShareParseEndpointInfo(info, &result, &result2)
+            name = .Some(strings.Copy(result))
+            kind = .Some(strings.Copy(result2))
+            if !outcome continue
+            var peer = values.ValueOr<ForeignPeer>(self.Peers().Get(pid), NoForeignPeer())
+            if peer.IsNull() {
+                peer = NewForeignPeer(pid, self.IdValue())
+                self.Peers().Set(strings.Copy(pid), peer.Clone())
+            }
+            peer.SetName(cells.OrEmpty(cells.CopyOption(name) if !cells.IsText(name, "") else .Some(i18n.TrIn("singularity-nearby", "Android Device"))))
+            peer.SetDeviceType(cells.OrEmpty(kind))
+            const target = targets.Get(key)
+            peer.SetAddress(cells.OrEmpty(hosts.Get(cells.OrEmpty(target)) if !target.IsNone() && hosts.Has(cells.OrEmpty(target)) else .Some(sender.ToText())))
+            peer.SetPort(values.ValueOr<i32>(ports.Get(key), 0))
+            peer.SetEndpointInfo(info.Copy())
+            peer.Touch()
+            self.base.Host().PeerSeen(peer)
+        }
+    }
+
+    fn QueryInstance(self, inst String) void {
+        const b = values.NewOctets(0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 2)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        QuickSharePut16(b, 0)
+        DnsNameWrite(b, inst)
+        QuickSharePut16(b, 33)
+        QuickSharePut16(b, 1)
+        DnsNameWrite(b, inst)
+        QuickSharePut16(b, 16)
+        QuickSharePut16(b, 1)
+        self.SendMdns(b)
+    }
+
+    fn Serve(self, conn streams.IOStream) void {
+        if !self.base.Host().VisibleToEveryone() {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = conn.Close(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                break
+            }
+            return
+        }
+        const wire = NewQuickShareWire(conn, false)
+        var offer = NoIncomingOffer()
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = wire.ReadFrame(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const first = got.Clone()
+                var typeValue = 0
+                const got2 = QuickShareWireParseOffline(first, &typeValue) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const v1 = got2.Clone()
+                if typeValue != QuickShareWireFrameConnectionRequest() {
+                    failure = .Some(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected a connection request"))
+                    break
+                }
+                const got3 = v1.Message(2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const request = got3.Clone()
+                var sender Option<String> = .Some("")
+                var kind Option<String> = .Some("phone")
+                var endpoint = ""
+                if !request.IsNull() {
+                    const info = request.Bytes(6)
+                    if !info.IsNull() {
+                        var result String = ""
+                        var result2 String = ""
+                        const outcome = QuickShareParseEndpointInfo(info, &result, &result2)
+                        sender = .Some(strings.Copy(result))
+                        kind = .Some(strings.Copy(result2))
+                    }
+                    if cells.IsText(sender, "") {
+                        sender = .Some(PacketFilterName(.Some(request.Text(2, ""))))
+                    }
+                    endpoint = request.Text(1, "")
+                }
+                if cells.IsText(sender, "") {
+                    sender = .Some(i18n.TrIn("singularity-nearby", "Android Device"))
+                }
+                const got4 = wire.ReadFrame(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const hello = got4.Clone()
+                const done = wire.HandshakeServer(hello, streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                const got5 = wire.ReadFrame(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const response = got5.Clone()
+                const got6 = QuickShareWireParseOffline(response, &typeValue) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                if typeValue != QuickShareWireFrameConnectionResponse() {
+                    failure = .Some(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected the connection answer"))
+                    break
+                }
+                const done2 = wire.WriteFrame(QuickShareWireConnectionResponse(true).Data(), streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done2
+                const done3 = wire.SendPairedKeyEncryption(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done3
+                offer = NewIncomingOffer(self.IdValue(), cells.OrEmpty(sender))
+                offer.SetDeviceType(cells.OrEmpty(kind))
+                offer.SetPin(wire.AuthPin())
+                if endpoint != "" {
+                    offer.SetPeerId("quickshare:" + endpoint)
+                }
+                const done4 = self.ReceiveLoop(wire, offer) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done4
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Debug("quickshare: incoming: " + e.Message)
+                    if !offer.IsNull() {
+                        if offer.Decision() == Decision.Undecided {
+                            offer.Cancel()
+                        }
+                        for f in offer.Files().Items() {
+                            if f.Complete() || f.Failed() continue
+                            f.SetFailed(true)
+                            discard values.RemoveFile(f.Staging())
+                            if offer.Decision() == Decision.Accepted {
+                                self.base.Host().OfferFileDone(offer, f, false, e.Message)
+                            }
+                        }
+                    }
+                }
+                None: {}
+            }
+            break
+        }
+        wire.Close()
+    }
+
+    fn ReceiveLoop(self, wire QuickShareWire, offer IncomingOffer) Result<bool, values.Fault> {
+        const byPayload = cells.TextMap<IncomingFile>(fn(value IncomingFile) IncomingFile { value.Clone() })
+        const outputs = cells.TextMap<streams.OutputStream>(fn(value streams.OutputStream) streams.OutputStream { value.Clone() })
+        const written = cells.TextMap<i64>(fn(value i64) i64 { value })
+        var textPayload i64 = -1
+        var introduced = false
+        var remaining = 0
+        while true {
+            const got = wire.ReadSecure(offer.Cancellable()) else fault { return .Err(fault) }
+            const plain = got.Clone()
+            var typeValue = 0
+            const got2 = QuickShareWireParseOffline(plain, &typeValue) else fault { return .Err(fault) }
+            const v1 = got2.Clone()
+            if typeValue == QuickShareWireFrameKeepAlive() {
+                const done = wire.SendKeepAlive(streams.NoCancellable()) else fault { return .Err(fault) }
+                discard done
+                continue
+            }
+            if typeValue == QuickShareWireFrameDisconnection() {
+                if remaining > 0 && offer.Decision() == Decision.Accepted {
+                    return .Err(values.NewFault("Singularity.Nearby.QuickShareError.CANCELLED", i18n.TrIn("singularity-nearby", "The sender stopped")))
+                }
+                return .Ok(true)
+            }
+            if typeValue != QuickShareWireFramePayloadTransfer() continue
+            const got3 = v1.Message(4) else fault { return .Err(fault) }
+            const transfer = got3.Clone()
+            if transfer.IsNull() continue
+            const got4 = transfer.Message(2) else fault { return .Err(fault) }
+            const header = got4.Clone()
+            if header.IsNull() continue
+            const pid = format.I64(header.Int(1, 0))
+            if header.Uint(2, 0) == values.UlongOfI32(QuickShareWirePayloadFile()) {
+                const file = values.ValueOr<IncomingFile>(byPayload.Get(pid), NoIncomingFile())
+                const got5 = transfer.Message(3) else fault { return .Err(fault) }
+                const chunk = got5.Clone()
+                if file.IsNull() || chunk.IsNull() || offer.Decision() != Decision.Accepted {
+                    return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "unexpected file data"))
+                }
+                var stream = values.ValueOr<streams.OutputStream>(outputs.Get(pid), streams.NoOutputStream())
+                if stream.IsNull() {
+                    const got6 = ReplacePrivately(file.Staging()) else fault { return .Err(fault) }
+                    stream = got6.Clone()
+                    outputs.Set(strings.Copy(pid), stream.Clone())
+                    written.Set(strings.Copy(pid), 0)
+                }
+                const body = chunk.Bytes(3)
+                if !body.IsNull() && body.Size() > 0 {
+                    if chunk.Int(2, 0) != values.ValueOr<i64>(written.Get(pid), 0) {
+                        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "file data out of order"))
+                    }
+                    var n u64 = 0
+                    var count i64 = 0
+                    const got6 = stream.WriteAll(body, &count, streams.NoCancellable()) else fault { return .Err(fault) }
+                    n = values.UlongOfI64(count)
+                    written.Set(strings.Copy(pid), values.ValueOr<i64>(written.Get(pid), 0) + values.LongOfU64(n))
+                    if file.Size() >= 0 && values.ValueOr<i64>(written.Get(pid), 0) > file.Size() {
+                        return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", file.Filename() + " is larger than announced"))
+                    }
+                    self.base.Host().OfferProgress(offer, file, values.ValueOr<i64>(written.Get(pid), 0))
+                }
+                if (chunk.Uint(1, 0) & values.UlongOfI32(QuickShareWireChunkLast())) != 0 {
+                    const got6 = stream.Close(streams.NoCancellable()) else fault { return .Err(fault) }
+                    discard outputs.Unset(pid)
+                    const ok = file.Size() < 0 || values.ValueOr<i64>(written.Get(pid), 0) == file.Size()
+                    if ok {
+                        file.SetComplete(true)
+                        self.base.Host().OfferFileDone(offer, file, true, "")
+                    } else {
+                        file.SetFailed(true)
+                        discard values.RemoveFile(file.Staging())
+                        self.base.Host().OfferFileDone(offer, file, false, i18n.Fill1(i18n.TrIn("singularity-nearby", "%s arrived incomplete"), file.Filename()))
+                    }
+                    remaining -= 1
+                    if remaining <= 0 {
+                        const done = wire.SendDisconnection(streams.NoCancellable()) else fault { return .Err(fault) }
+                        discard done
+                        return .Ok(true)
+                    }
+                }
+                continue
+            }
+            var gotId i64 = 0
+            const got5 = wire.CollectBytes(transfer, &gotId) else fault { return .Err(fault) }
+            const data = got5.Clone()
+            if data.IsNull() continue
+            if gotId == textPayload && textPayload != -1 {
+                const t = data.Clone()
+                offer.SetText(values.ValidText(t.Text()))
+                self.base.Host().OfferText(offer)
+                remaining -= 1
+                if remaining <= 0 {
+                    const done = wire.SendDisconnection(streams.NoCancellable()) else fault { return .Err(fault) }
+                    discard done
+                    return .Ok(true)
+                }
+                continue
+            }
+            var stype = 0
+            const got6 = QuickShareWireSharingFrame(data, &stype) else fault { return .Err(fault) }
+            const frame = got6.Clone()
+            if frame.IsNull() continue
+            if stype == QuickShareWireSharingPairedKeyEncryption() {
+                const done = wire.SendPairedKeyResult(streams.NoCancellable()) else fault { return .Err(fault) }
+                discard done
+            }
+            if stype == QuickShareWireSharingPairedKeyResult() {
+            }
+            if stype == QuickShareWireSharingCancel() {
+                return .Err(values.NewFault("Singularity.Nearby.QuickShareError.CANCELLED", i18n.TrIn("singularity-nearby", "The sender cancelled")))
+            }
+            if stype == QuickShareWireSharingIntroduction() {
+                if introduced {
+                    return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "second introduction"))
+                }
+                introduced = true
+                const got7 = frame.Message(2) else fault { return .Err(fault) }
+                const intro = got7.Clone()
+                if intro.IsNull() {
+                    return .Err(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "empty introduction"))
+                }
+                const got8 = intro.Messages(1) else fault { return .Err(fault) }
+                for fm in got8.Items() {
+                    const f = offer.AddFile(fm.Text(1, "file"), fm.Int(4, -1))
+                    byPayload.Set(format.I64(fm.Int(3, 0)), f.Clone())
+                }
+                const got9 = intro.Messages(2) else fault { return .Err(fault) }
+                const textsValue = got9.Clone()
+                if textsValue.Size() > 0 && offer.Files().Size() == 0 {
+                    textPayload = textsValue.At(0).Int(4, 0)
+                    offer.SetText(textsValue.At(0).Text(2, ""))
+                }
+                remaining = offer.Files().Size() + (1 if textPayload != -1 else 0)
+                if remaining == 0 {
+                    const reject = NewProtoWriter()
+                    discard reject.Uint(1, 4)
+                    const done = wire.SendSharing(QuickShareWireSharingResponse(), 3, reject, streams.NoCancellable()) else fault { return .Err(fault) }
+                    discard done
+                    return .Err(values.NewFault("Singularity.Nearby.QuickShareError.DECLINED", "nothing this device can receive"))
+                }
+                self.base.Host().Offer(offer)
+                const offer2 = offer.Clone()
+                const guard = sit.AddTimeoutSeconds(0, values.UintOfI32(QuickShareDecideSeconds() * 10), fn() bool capture($offer2) {
+                    offer2.Decide(false)
+                    return false
+                })
+                const keep = values.NewFlagVar(true)
+                const owner = self.Clone()
+                const wire2 = wire.Clone()
+                const offer3 = offer.Clone()
+                const keep3 = keep.Clone()
+                fibers.Start(fn() void capture($owner, $wire2, $offer3, $keep3) {
+                    const keep2 = keep3.Clone()
+                    owner.KeepAliveWhileWaiting(wire2, offer3, NewStillWaiting(fn() bool capture($keep2) {
+                        keep2.Get()
+                    }))
+                })
+                const ok = offer.Wait()
+                keep.Set(false)
+                if offer.Decision() != Decision.Undecided {
+                    discard sit.RemoveSource(guard)
+                }
+                const answer = NewProtoWriter()
+                discard answer.Uint(1, values.UlongOfI32(QuickShareWireResponseAccept() if ok else QuickShareWireResponseReject()))
+                const done = wire.SendSharing(QuickShareWireSharingResponse(), 3, answer, streams.NoCancellable()) else fault { return .Err(fault) }
+                discard done
+                if !ok {
+                    const done2 = wire.SendDisconnection(streams.NoCancellable()) else fault { return .Err(fault) }
+                    discard done2
+                    return .Ok(true)
+                }
+            }
+        }
+        .Ok(true)
+    }
+
+    fn KeepAliveWhileWaiting(self, wire QuickShareWire, offer IncomingOffer, waiting StillWaiting) void {
+        while waiting.Call() && offer.Decision() == Decision.Undecided {
+            const waiting2 = fibers.Current()
+            const resume2 = NewSourceFunc(fn() bool capture($waiting2) {
+                waiting2.Resume()
+                false
+            })
+            const resume = resume2.Clone()
+            discard sit.AddTimeoutSeconds(0, 10, fn() bool capture($resume) { resume.Call() })
+            fibers.Pause()
+            if !waiting.Call() || offer.Decision() != Decision.Undecided break
+            var failure Option<values.Fault> = .None
+            while true {
+                const done = wire.SendKeepAlive(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    offer.Cancel()
+                    return
+                }
+                None: {}
+            }
+        }
+    }
+
+    fn Send(self, peer ForeignPeer, files cells.List<platform.File>, text Option<String>, cancellable streams.Cancellable, progress SendProgress) Result<bool, values.Fault> {
+        const total = values.NewVar<i64>(0, fn(value i64) i64 { value })
+        var infos = cells.NullList<platform.FileInfo>()
+        if text.IsNone() {
+            var result i64 = 0
+            const got = ForeignProtocolDescribe(files, &result) else fault { return .Err(fault) }
+            total.Set(result)
+            infos = got.Clone()
+        } else {
+            total.Set(i64.From(values.OctetsOfText(cells.OrEmpty(text)).Size()))
+        }
+        const client = streams.NewSocketClient()
+        client.SetTimeout(10)
+        const got = client.ConnectToHost(peer.Address(), values.UshortOfI32(peer.Port()), cancellable) else fault { return .Err(fault) }
+        const conn = got.Clone()
+        const wire = NewQuickShareWire(conn, true)
+        var left Option<values.Fault> = .None
+        while true {
+            const request = NewProtoWriter()
+            discard request.Text(1, self.EndpointId())
+            discard request.Text(2, self.base.Host().OwnName())
+            discard request.Uint(5, values.UlongOfI32(QuickShareWireMediumWifiLan()))
+            discard request.Bytes(6, self.EndpointInfo())
+            const done = wire.WriteFrame(QuickShareWireOffline(QuickShareWireFrameConnectionRequest(), 2, request).Data(), cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done
+            const done2 = wire.HandshakeClient(cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done2
+            const done3 = wire.WriteFrame(QuickShareWireConnectionResponse(true).Data(), cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done3
+            var typeValue = 0
+            const got2 = wire.ReadFrame(cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            const reply = got2.Clone()
+            const got3 = QuickShareWireParseOffline(reply, &typeValue) else fault {
+                left = .Some(fault)
+                break
+            }
+            const respV1 = got3.Clone()
+            if typeValue != QuickShareWireFrameConnectionResponse() {
+                left = .Some(values.NewFault("Singularity.Nearby.QuickShareError.PROTOCOL", "expected the connection answer"))
+                break
+            }
+            const got4 = respV1.Message(3) else fault {
+                left = .Some(fault)
+                break
+            }
+            const resp = got4.Clone()
+            if resp.IsNull() || resp.Uint(3, values.UlongOfI32(QuickShareWireResponseAccept())) != values.UlongOfI32(QuickShareWireResponseAccept()) {
+                left = .Some(values.NewFault("Singularity.Nearby.QuickShareError.DECLINED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s refused the connection"), peer.Name())))
+                break
+            }
+            const done4 = wire.SendPairedKeyEncryption(cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done4
+            const ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+            var introduced = false
+            while true {
+                const got5 = wire.ReadSecure(cancellable) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const plain = got5.Clone()
+                const got6 = QuickShareWireParseOffline(plain, &typeValue) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const v1 = got6.Clone()
+                if typeValue == QuickShareWireFrameKeepAlive() {
+                    const done5 = wire.SendKeepAlive(cancellable) else fault {
+                        left = .Some(fault)
+                        break
+                    }
+                    discard done5
+                    continue
+                }
+                if typeValue == QuickShareWireFrameDisconnection() {
+                    left = .Some(values.NewFault("Singularity.Nearby.QuickShareError.DECLINED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s closed the connection"), peer.Name())))
+                    break
+                }
+                if typeValue != QuickShareWireFramePayloadTransfer() continue
+                const got7 = v1.Message(4) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const transfer = got7.Clone()
+                if transfer.IsNull() continue
+                var gotId i64 = 0
+                const got8 = wire.CollectBytes(transfer, &gotId) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const data = got8.Clone()
+                if data.IsNull() continue
+                var stype = 0
+                const got9 = QuickShareWireSharingFrame(data, &stype) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const frame = got9.Clone()
+                if frame.IsNull() continue
+                if stype == QuickShareWireSharingPairedKeyEncryption() {
+                    const done5 = wire.SendPairedKeyResult(cancellable) else fault {
+                        left = .Some(fault)
+                        break
+                    }
+                    discard done5
+                    continue
+                }
+                if stype == QuickShareWireSharingPairedKeyResult() && !introduced {
+                    introduced = true
+                    const intro = NewProtoWriter()
+                    if !text.IsNone() {
+                        const pid = QuickShareWireRandomId()
+                        ids.Add(pid)
+                        const tm = NewProtoWriter()
+                        discard tm.Text(2, cells.OrEmpty(.Some(cells.Substring(cells.OrEmpty(text), 0, cells.CharOffset(cells.OrEmpty(text), 40))) if cells.Length(cells.OrEmpty(text)) > 40 else cells.CopyOption(text)))
+                        discard tm.Uint(3, 2 if strings.StartsWith(cells.OrEmpty(text), "http://") || strings.StartsWith(cells.OrEmpty(text), "https://") else 1)
+                        discard tm.Int(4, pid)
+                        discard tm.Int(5, i64.From(values.OctetsOfText(cells.OrEmpty(text)).Size()))
+                        discard tm.Int(6, QuickShareWireRandomId())
+                        discard intro.Message(2, tm)
+                    } else {
+                        for i in range(0, files.Size(), 1) {
+                            const pid = QuickShareWireRandomId()
+                            ids.Add(pid)
+                            const mime = ForeignProtocolMimeOf(infos.At(i))
+                            const fm = NewProtoWriter()
+                            discard fm.Text(1, infos.At(i).GetDisplayName())
+                            discard fm.Uint(2, 1 if strings.StartsWith(mime, "image/") else values.UlongOfI32(2 if strings.StartsWith(mime, "video/") else (4 if strings.StartsWith(mime, "audio/") else 0)))
+                            discard fm.Int(3, pid)
+                            discard fm.Int(4, infos.At(i).GetSize())
+                            discard fm.Text(5, mime)
+                            discard fm.Int(6, QuickShareWireRandomId())
+                            discard intro.Message(1, fm)
+                        }
+                    }
+                    const done5 = wire.SendSharing(QuickShareWireSharingIntroduction(), 2, intro, cancellable) else fault {
+                        left = .Some(fault)
+                        break
+                    }
+                    discard done5
+                    continue
+                }
+                if stype == QuickShareWireSharingCancel() {
+                    left = .Some(values.NewFault("Singularity.Nearby.QuickShareError.DECLINED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cancelled"), peer.Name())))
+                    break
+                }
+                if stype != QuickShareWireSharingResponse() continue
+                const got10 = frame.Message(3) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const answer = got10.Clone()
+                if answer.IsNull() || answer.Uint(1, 0) != values.UlongOfI32(QuickShareWireResponseAccept()) {
+                    left = .Some(values.NewFault("Singularity.Nearby.QuickShareError.DECLINED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s declined"), peer.Name())))
+                    break
+                }
+                break
+            }
+            if !left.IsNone() break
+            if !text.IsNone() {
+                const done5 = self.SendTextPayload(wire, ids.At(0), cells.OrEmpty(text), cancellable) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                discard done5
+                progress.Call(total.Get(), total.Get())
+            } else {
+                var before i64 = 0
+                for i in range(0, files.Size(), 1) {
+                    const got5 = streams.OpenFile(cells.OrEmpty(files.At(i).GetPath())) else fault {
+                        left = .Some(fault)
+                        break
+                    }
+                    const input = got5.Clone()
+                    const baseDone = before
+                    const total2 = total.Clone()
+                    const progress2 = progress.Clone()
+                    const done5 = wire.SendFile(ids.At(i), input, infos.At(i).GetSize(), infos.At(i).GetDisplayName(), cancellable, NewSendProgress(fn(done5 i64, size i64) void capture(baseDone, $total2, $progress2) {
+                        progress2.Call(baseDone + done5, total2.Get())
+                    })) else fault {
+                        left = .Some(fault)
+                        break
+                    }
+                    discard done5
+                    before += infos.At(i).GetSize()
+                }
+                if !left.IsNone() break
+            }
+            const done5 = wire.SendDisconnection(cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done5
+            break
+        }
+        wire.Close()
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn SendTextPayload(self, wire QuickShareWire, pid i64, text String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const header = NewProtoWriter()
+        discard header.Int(1, pid)
+        discard header.Uint(2, values.UlongOfI32(QuickShareWirePayloadBytes()))
+        discard header.Int(3, i64.From(values.OctetsOfText(text).Size()))
+        discard header.Flag(4, false)
+        const chunk = NewProtoWriter()
+        discard chunk.Uint(1, 0)
+        discard chunk.Int(2, 0)
+        discard chunk.Bytes(3, values.OctetsOfText(text))
+        const transfer = NewProtoWriter()
+        discard transfer.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+        discard transfer.Message(2, header)
+        discard transfer.Message(3, chunk)
+        const done = wire.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, transfer), cancellable) else fault { return .Err(fault) }
+        discard done
+        const last = NewProtoWriter()
+        discard last.Uint(1, values.UlongOfI32(QuickShareWireChunkLast()))
+        discard last.Int(2, i64.From(values.OctetsOfText(text).Size()))
+        const end = NewProtoWriter()
+        discard end.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
+        discard end.Message(2, header)
+        discard end.Message(3, last)
+        const done2 = wire.SendSecure(QuickShareWireOffline(QuickShareWireFramePayloadTransfer(), 4, end), cancellable) else fault { return .Err(fault) }
+        discard done2
+        .Ok(true)
+    }
+}
+
+fn NoQuickShare() QuickShare { QuickShare { base = NoForeignProtocol() cell = cells.NullCell<quickShareData>() } }
+
+fn quickShareFields() quickShareData {
+
+    quickShareData {
+        listener = streams.NoSocketListener()
+        mdns = NoNetSocket()
+        announceSource = 0
+        endpointRandom = values.NoOctets()
+        peers = cells.TextMap<ForeignPeer>(fn(value ForeignPeer) ForeignPeer { value.Clone() })
+        port = 0
+        wantedPort = 0
+        endpointId = ""
+    }
+}
+
+fn freshQuickShare() QuickShare {
+    const cell0 = cells.NewCell(quickShareFields())
+    QuickShare { base = ForeignProtocol { cell = cells.NewCell(foreignProtocolFields()) sort = .QuickShare(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewQuickShare(host ForeignHost, port i32) QuickShare {
+    const made = freshQuickShare()
+    made.base.SetHost(host.Clone())
+    made.SetWantedPort(port)
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    const sb = cells.NewWriter()
+    for i in range(0, 4, 1) {
+        sb.Append(values.ByteText(cells.ByteAt(alphabet, values.RandomBetween(0, cells.Length(alphabet)))))
+    }
+    made.SetEndpointId(sb.Text())
+    made.SetEndpointRandom(values.NewOctets(16))
+    for i in range(0, 16, 1) {
+        made.EndpointRandom().Set(i, values.ByteOfI32(values.RandomBetween(0, 256)))
+    }
+    made
+}
+
+fn QuickShareService() String { "_fc9f5ed42c8a._tcp.local" }
+
+fn QuickShareGroup() String { "224.0.0.251" }
+
+fn QuickShareMdnsPort() u16 { 5353 }
+
+fn QuickShareDevicePhone() i32 { 1 }
+
+fn QuickShareDeviceTablet() i32 { 2 }
+
+fn QuickShareDeviceComputer() i32 { 3 }
+
+fn QuickShareDecideSeconds() i32 { 60 }
+
+fn QuickShareParseEndpointInfo(data values.Octets, &name String, &deviceType String) bool {
+    name = ""
+    deviceType = "phone"
+    if data.Size() < 1 return false
+    const kind = (i32.From(data.At(0)) & 7) >> 1
+    deviceType = "computer" if kind == QuickShareDeviceComputer() else ("tablet" if kind == QuickShareDeviceTablet() else "phone")
+    if data.Size() > 17 {
+        const len = i32.From(data.At(17))
+        if data.Size() >= 18 + len {
+            name = PacketFilterName(.Some(values.ValidText(data.Slice(18, 18 + len).Text())))
+        }
+    }
+    return true
+}
+
+fn QuickSharePut16(b values.Octets, v u16) void {
+    b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU16(v >> 8)), i32.From(values.ByteOfI32(i32.From(v) & 0xff))]))
+}
+
+fn QuickSharePut32(b values.Octets, v u32) void {
+    b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU32(v >> 24)), i32.From(values.ByteOfU32(v >> 16)), i32.From(values.ByteOfU32(v >> 8)), i32.From(values.ByteOfU32(v))]))
+}
+
+fn QuickShareGet16(d values.Octets, p i32) u16 {
+    return values.UshortOfI32((i32.From(d.At(p)) << 8) | i32.From(d.At(p + 1)))
+}

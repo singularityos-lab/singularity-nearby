@@ -1,0 +1,347 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct relayClientData {
+    session appcore.HttpSession
+    ws websocket.Connection
+    pump NetSocket
+    backlog values.Octets
+    sentFrom u32
+    cancel streams.Cancellable
+    retrySource u32
+    retry i32
+    stopped bool
+    deviceId String
+    baseUrl String
+    room String
+    role String
+    streamReadyEvent cells.Signal<streams.IOStream>
+}
+
+struct RelayClient implements cells.Handle<RelayClient> {
+    cell cells.Cell<relayClientData>
+
+    fn Clone(self) RelayClient { RelayClient { cell = self.cell.Clone() } }
+
+    fn Same(self, other RelayClient) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data relayClientData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Ws(self) websocket.Connection { cells.Read(self.cell, fn(data relayClientData) websocket.Connection { data.ws.Clone() }) }
+
+    fn SetWs(self, value websocket.Connection) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.ws = value.Clone() }) }
+
+    fn Pump(self) NetSocket { cells.Read(self.cell, fn(data relayClientData) NetSocket { data.pump.Clone() }) }
+
+    fn SetPump(self, value NetSocket) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.pump = value.Clone() }) }
+
+    fn Backlog(self) values.Octets { cells.Read(self.cell, fn(data relayClientData) values.Octets { data.backlog.Clone() }) }
+
+    fn SetBacklog(self, value values.Octets) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.backlog = value.Clone() }) }
+
+    fn SentFrom(self) u32 { cells.Read(self.cell, fn(data relayClientData) u32 { data.sentFrom }) }
+
+    fn SetSentFrom(self, value u32) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.sentFrom = value }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data relayClientData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn RetrySource(self) u32 { cells.Read(self.cell, fn(data relayClientData) u32 { data.retrySource }) }
+
+    fn SetRetrySource(self, value u32) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.retrySource = value }) }
+
+    fn Retry(self) i32 { cells.Read(self.cell, fn(data relayClientData) i32 { data.retry }) }
+
+    fn SetRetry(self, value i32) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.retry = value }) }
+
+    fn Stopped(self) bool { cells.Read(self.cell, fn(data relayClientData) bool { data.stopped }) }
+
+    fn SetStopped(self, value bool) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.stopped = value }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data relayClientData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn BaseUrl(self) String { cells.Read(self.cell, fn(data relayClientData) String { strings.Copy(data.baseUrl) }) }
+
+    fn SetBaseUrl(self, value String) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.baseUrl = strings.Copy(value) }) }
+
+    fn Room(self) String { cells.Read(self.cell, fn(data relayClientData) String { strings.Copy(data.room) }) }
+
+    fn SetRoom(self, value String) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.room = strings.Copy(value) }) }
+
+    fn Role(self) String { cells.Read(self.cell, fn(data relayClientData) String { strings.Copy(data.role) }) }
+
+    fn SetRole(self, value String) void { self.cell.Edit(fn(&data relayClientData) void capture(value) { data.role = strings.Copy(value) }) }
+
+    fn OnStreamReady(self, $handler fn(streams.IOStream) void) u64 { cells.Read(self.cell, fn(data relayClientData) cells.Signal<streams.IOStream> { data.streamReadyEvent.Clone() }).Connect($handler) }
+
+    fn EmitStreamReady(self, stream streams.IOStream) void { cells.Read(self.cell, fn(data relayClientData) cells.Signal<streams.IOStream> { data.streamReadyEvent.Clone() }).Emit(stream) }
+
+    fn ForgetStreamReady(self, id u64) void { cells.Read(self.cell, fn(data relayClientData) cells.Signal<streams.IOStream> { data.streamReadyEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data relayClientData) cells.Signal<streams.IOStream> { data.streamReadyEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Start(self) void {
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            owner.ConnectWs()
+        })
+    }
+
+    fn Stop(self) void {
+        self.SetStopped(true)
+        self.Cancel().Cancel()
+        if self.RetrySource() != 0 {
+            discard sit.RemoveSource(self.RetrySource())
+        }
+        self.SetRetrySource(0)
+        self.DropStream()
+        if !self.Ws().IsNull() && self.Ws().State() == websocket.State.Open {
+            self.Ws().Close(1000, "")
+        }
+        self.SetWs(websocket.NoConnection())
+    }
+
+    fn Push(self, token String, kind String) void {
+        if token == "" return
+        const msg = appcore.NewHttpMessage("POST", RelayClientHttpUrl(self.BaseUrl()) + "/v1/push/" + self.Room())
+        if msg.IsNull() return
+        const body = jsondoc.NewBuilder()
+        body.BeginObject()
+        body.SetMemberName("token")
+        body.AddStringValue(token)
+        body.SetMemberName("kind")
+        body.AddStringValue(kind)
+        body.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(body.GetRoot())
+        msg.SetRequestBodyFromBytes("application/json", values.OctetsOfText(gen.ToData()))
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Session().SendAndRead(msg, self.Cancel()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            if msg.StatusCode() != 204 {
+                values.Warn("nearby: the relay refused the push: " + format.U32(msg.StatusCode()))
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot reach the relay for a push: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn ConnectWs(self) void {
+        if self.Stopped() return
+        const msg = appcore.NewHttpMessage("GET", (cells.Substring(self.BaseUrl(), 0, cells.Length(self.BaseUrl()) - 1) if strings.EndsWith(self.BaseUrl(), "/") else self.BaseUrl()) + "/v1/room/" + self.Room() + "?role=" + self.Role())
+        if msg.IsNull() {
+            values.Warn("nearby: bad relay address " + self.BaseUrl())
+            return
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ConnectWebSocket(msg, self.Cancel()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            self.SetWs(got.Clone())
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: relay unreachable: " + e.Message)
+                self.ScheduleRetry()
+                return
+            }
+            None: {}
+        }
+        self.SetRetry(RelayClientRetryMin())
+        self.Ws().SetKeepaliveInterval(30)
+        self.Ws().SetMaxIncomingPayloadSize(values.UlongOfI32(4 * 1024 * 1024))
+        const owner = self.Clone()
+        discard self.Ws().OnMessage(fn(value1 websocket.DataType, value2 values.Octets) void capture($owner) { discard owner.OnMessage(value1, value2) })
+        const owner2 = self.Clone()
+        discard self.Ws().OnClosed(fn() void capture($owner2) {
+            owner2.DropStream()
+            owner2.SetWs(websocket.NoConnection())
+            owner2.ScheduleRetry()
+        })
+    }
+
+    fn ScheduleRetry(self) void {
+        if self.Stopped() || self.RetrySource() != 0 return
+        const owner2 = self.Clone()
+        self.SetRetrySource(sit.AddTimeoutSeconds(0, values.UintOfI32(self.Retry()), fn() bool capture($owner2) {
+            owner2.SetRetrySource(0)
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.ConnectWs()
+            })
+            return false
+        }))
+        self.SetRetry(numeric.MinInt(values.MulI32(self.Retry(), 2), RelayClientRetryMax()))
+    }
+
+    fn OnMessage(self, typeValue i32, data values.Octets) void {
+        if typeValue.Same(websocket.DataType.Text) {
+            const text = cells.Substring(data.Text(), 0, values.IntOfI64(i64.From(data.Size())))
+            if text == "peer" {
+                self.OpenStream()
+            } else {
+                if text == "gone" {
+                    self.DropStream()
+                }
+            }
+            return
+        }
+        if self.Pump().IsNull() return
+        self.Backlog().AddAll(data)
+        self.Flush()
+    }
+
+    fn Flush(self) void {
+        while !self.Pump().IsNull() && self.SentFrom() < values.UintOfI32(self.Backlog().Size()) {
+            const from = values.IntOfU32(self.SentFrom())
+            const n = self.Pump().Write(self.Backlog().Slice(from, self.Backlog().Size()))
+            if n == -2 {
+                self.DropStream()
+                return
+            }
+            if n <= 0 break
+            self.SetSentFrom(self.SentFrom() + values.UintOfI32(n))
+        }
+        if self.SentFrom() == values.UintOfI32(self.Backlog().Size()) {
+            self.Backlog().Resize(0)
+            self.SetSentFrom(0)
+            return
+        }
+        if u64.From(self.SentFrom()) >= RelayClientChunk() {
+            self.SetBacklog(self.Backlog().Slice(values.IntOfU32(self.SentFrom()), self.Backlog().Size()))
+            self.SetSentFrom(0)
+        }
+        if self.Pump().IsNull() return
+        const owner = self.Clone()
+        self.Pump().OnceWritable(fn() void capture($owner) { owner.Flush() })
+    }
+
+    fn OpenStream(self) void {
+        self.DropStream()
+        const pair = NewSocketPair() else { return }
+        self.SetPump(pair.End.Clone())
+        const owner = self.Clone()
+        pair.End.OnReadable(fn() void capture($owner) { owner.pumpOnce() })
+        self.EmitStreamReady(streams.ConnectionFromDescriptor(pair.Other))
+    }
+
+    fn DropStream(self) void {
+        self.Backlog().Resize(0)
+        self.SetSentFrom(0)
+        self.Pump().Close()
+        self.SetPump(NoNetSocket())
+    }
+}
+
+fn NoRelayClient() RelayClient { RelayClient { cell = cells.NullCell<relayClientData>() } }
+
+fn relayClientFields() relayClientData {
+
+    relayClientData {
+        session = appcore.NewHttpSession()
+        ws = websocket.NoConnection()
+        pump = NoNetSocket()
+        backlog = values.NewOctets(0)
+        sentFrom = 0
+        cancel = streams.NewCancellable()
+        retrySource = 0
+        retry = RelayClientRetryMin()
+        stopped = false
+        deviceId = ""
+        baseUrl = ""
+        room = ""
+        role = "desktop"
+        streamReadyEvent = cells.NewSignal<streams.IOStream>()
+    }
+}
+
+fn freshRelayClient() RelayClient {
+
+    RelayClient { cell = cells.NewCell(relayClientFields()) }
+}
+
+fn NewRelayClient(deviceId String, baseUrl String, secret String, label String, role String) RelayClient {
+    const made = freshRelayClient()
+    made.SetDeviceId(strings.Copy(deviceId))
+    made.SetBaseUrl(strings.Copy(baseUrl))
+    made.SetRoom(RelayClientRoomId(secret, label))
+    made.SetRole(strings.Copy(role))
+    made
+}
+
+fn RelayClientRoomLabel() String { "sinty-ai-room" }
+
+fn RelayClientRetryMin() i32 { 5 }
+
+fn RelayClientRetryMax() i32 { 300 }
+
+fn RelayClientChunk() u64 { 65536 }
+
+fn RelayClientRoomId(secret String, label String) String {
+    const h = platform.NewHmac(platform.ChecksumType.Sha256, values.OctetsOfText(secret))
+    h.Update(values.OctetsOfText(label), -1)
+    return h.GetString()
+}
+
+fn RelayClientValidUrl(url String) bool {
+    if !strings.StartsWith(url, "wss://") && !strings.StartsWith(url, "ws://") return false
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = appcore.ParseUri(url) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const uri = got.Clone()
+        return !uri.GetHost().IsNone() && !cells.IsText(uri.GetHost(), "") && uri.GetQuery().IsNone() && uri.GetFragment().IsNone() && uri.GetUserinfo().IsNone()
+    }
+    match failure {
+        Some(raised): {
+            if raised.Matches("GLib.UriError") {
+                const e = raised.Clone()
+                return false
+            } else {
+            }
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn RelayClientHttpUrl(url String) String {
+    if strings.StartsWith(url, "wss://") return "https://" + cells.Substring(url, 6, -1)
+    if strings.StartsWith(url, "ws://") return "http://" + cells.Substring(url, 5, -1)
+    return strings.Copy(url)
+}

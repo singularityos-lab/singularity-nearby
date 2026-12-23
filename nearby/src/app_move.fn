@@ -1,0 +1,1237 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct appMoveStarted {
+    transfer String
+    d Device
+    appId String
+    incoming bool
+}
+
+struct appMoveProgress {
+    transfer String
+    done i64
+    total i64
+}
+
+struct appMoveFinished {
+    transfer String
+    ok bool
+    message String
+}
+
+struct appMoveArrived {
+    d Device
+    appId String
+}
+
+struct moveSendData {
+    run fn(Device, Packet) void
+}
+
+struct MoveSend implements cells.Handle<MoveSend> {
+    cell cells.Cell<moveSendData>
+
+    fn Clone(self) MoveSend { MoveSend { cell = self.cell.Clone() } }
+
+    fn Same(self, other MoveSend) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data moveSendData) void capture(d, p) { runMoveSend(data.run, d, p) }) }
+}
+
+fn NoMoveSend() MoveSend { MoveSend { cell = cells.NullCell<moveSendData>() } }
+
+fn NewMoveSend($run fn(Device, Packet) void) MoveSend { MoveSend { cell = cells.NewCell<moveSendData>(moveSendData { run = run }) } }
+
+fn runMoveSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+
+struct moveRouteData {
+    run fn(Device) bool
+}
+
+struct MoveRoute implements cells.Handle<MoveRoute> {
+    cell cells.Cell<moveRouteData>
+
+    fn Clone(self) MoveRoute { MoveRoute { cell = self.cell.Clone() } }
+
+    fn Same(self, other MoveRoute) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device) bool { cells.Read(self.cell, fn(data moveRouteData) bool capture(d) { runMoveRoute(data.run, d) }) }
+}
+
+fn NoMoveRoute() MoveRoute { MoveRoute { cell = cells.NullCell<moveRouteData>() } }
+
+fn NewMoveRoute($run fn(Device) bool) MoveRoute { MoveRoute { cell = cells.NewCell<moveRouteData>(moveRouteData { run = run }) } }
+
+fn runMoveRoute(call fn(Device) bool, d Device) bool { call(d) }
+
+struct appMovePendingData {
+    callback SourceFunc
+    done bool
+    parked bool
+    ok bool
+    message String
+    device Device
+}
+
+struct AppMovePending implements cells.Handle<AppMovePending> {
+    cell cells.Cell<appMovePendingData>
+
+    fn Clone(self) AppMovePending { AppMovePending { cell = self.cell.Clone() } }
+
+    fn Same(self, other AppMovePending) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Callback(self) SourceFunc { cells.Read(self.cell, fn(data appMovePendingData) SourceFunc { data.callback.Clone() }) }
+
+    fn SetCallback(self, value SourceFunc) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.callback = value.Clone() }) }
+
+    fn Done(self) bool { cells.Read(self.cell, fn(data appMovePendingData) bool { data.done }) }
+
+    fn SetDone(self, value bool) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.done = value }) }
+
+    fn Parked(self) bool { cells.Read(self.cell, fn(data appMovePendingData) bool { data.parked }) }
+
+    fn SetParked(self, value bool) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.parked = value }) }
+
+    fn Ok(self) bool { cells.Read(self.cell, fn(data appMovePendingData) bool { data.ok }) }
+
+    fn SetOk(self, value bool) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.ok = value }) }
+
+    fn Message(self) String { cells.Read(self.cell, fn(data appMovePendingData) String { strings.Copy(data.message) }) }
+
+    fn SetMessage(self, value String) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.message = strings.Copy(value) }) }
+
+    fn Device(self) Device { cells.Read(self.cell, fn(data appMovePendingData) Device { data.device.Clone() }) }
+
+    fn SetDevice(self, value Device) void { self.cell.Edit(fn(&data appMovePendingData) void capture(value) { data.device = value.Clone() }) }
+}
+
+fn NoAppMovePending() AppMovePending { AppMovePending { cell = cells.NullCell<appMovePendingData>() } }
+
+fn appMovePendingFields() appMovePendingData {
+
+    appMovePendingData {
+        callback = NoSourceFunc()
+        done = false
+        parked = false
+        ok = false
+        message = ""
+        device = NoDevice()
+    }
+}
+
+fn freshAppMovePending() AppMovePending {
+
+    AppMovePending { cell = cells.NewCell(appMovePendingFields()) }
+}
+
+fn NewAppMovePending(device Device, callback SourceFunc) AppMovePending {
+    const made = freshAppMovePending()
+    made.SetDevice(device.Clone())
+    made.SetCallback(callback.Clone())
+    made
+}
+
+struct placedData {
+    target platform.File
+    kept platform.File
+    written bool
+}
+
+struct Placed implements cells.Handle<Placed> {
+    cell cells.Cell<placedData>
+
+    fn Clone(self) Placed { Placed { cell = self.cell.Clone() } }
+
+    fn Same(self, other Placed) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Target(self) platform.File { cells.Read(self.cell, fn(data placedData) platform.File { data.target.Clone() }) }
+
+    fn SetTarget(self, value platform.File) void { self.cell.Edit(fn(&data placedData) void capture(value) { data.target = value.Clone() }) }
+
+    fn Kept(self) platform.File { cells.Read(self.cell, fn(data placedData) platform.File { data.kept.Clone() }) }
+
+    fn SetKept(self, value platform.File) void { self.cell.Edit(fn(&data placedData) void capture(value) { data.kept = value.Clone() }) }
+
+    fn Written(self) bool { cells.Read(self.cell, fn(data placedData) bool { data.written }) }
+
+    fn SetWritten(self, value bool) void { self.cell.Edit(fn(&data placedData) void capture(value) { data.written = value }) }
+}
+
+fn NoPlaced() Placed { Placed { cell = cells.NullCell<placedData>() } }
+
+fn placedFields() placedData {
+
+    placedData {
+        target = platform.NoFile()
+        kept = platform.NoFile()
+        written = false
+    }
+}
+
+fn freshPlaced() Placed {
+
+    Placed { cell = cells.NewCell(placedFields()) }
+}
+
+fn NewPlaced() Placed {
+    const made = freshPlaced()
+    made
+}
+
+struct appMoveData {
+    send MoveSend
+    route MoveRoute
+    payload MovePayload
+    bus appcore.BusLink
+    config UserConfig
+    home String
+    waiting cells.Map<String, AppMovePending>
+    seen cells.Map<String, i64>
+    busy cells.Set<String>
+    startedEvent cells.Signal<appMoveStarted>
+    progressEvent cells.Signal<appMoveProgress>
+    finishedEvent cells.Signal<appMoveFinished>
+    arrivedEvent cells.Signal<appMoveArrived>
+}
+
+struct AppMove implements cells.Handle<AppMove> {
+    cell cells.Cell<appMoveData>
+
+    fn Clone(self) AppMove { AppMove { cell = self.cell.Clone() } }
+
+    fn Same(self, other AppMove) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Send(self) MoveSend { cells.Read(self.cell, fn(data appMoveData) MoveSend { data.send.Clone() }) }
+
+    fn SetSend(self, value MoveSend) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.send = value.Clone() }) }
+
+    fn Route(self) MoveRoute { cells.Read(self.cell, fn(data appMoveData) MoveRoute { data.route.Clone() }) }
+
+    fn SetRoute(self, value MoveRoute) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.route = value.Clone() }) }
+
+    fn Payload(self) MovePayload { cells.Read(self.cell, fn(data appMoveData) MovePayload { data.payload.Clone() }) }
+
+    fn SetPayload(self, value MovePayload) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.payload = value.Clone() }) }
+
+    fn Bus(self) appcore.BusLink { cells.Read(self.cell, fn(data appMoveData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data appMoveData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.config = value.Clone() }) }
+
+    fn Home(self) String { cells.Read(self.cell, fn(data appMoveData) String { strings.Copy(data.home) }) }
+
+    fn SetHome(self, value String) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.home = strings.Copy(value) }) }
+
+    fn Waiting(self) cells.Map<String, AppMovePending> { cells.Read(self.cell, fn(data appMoveData) cells.Map<String, AppMovePending> { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value cells.Map<String, AppMovePending>) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn Seen(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data appMoveData) cells.Map<String, i64> { data.seen.Clone() }) }
+
+    fn SetSeen(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.seen = value.Clone() }) }
+
+    fn Busy(self) cells.Set<String> { cells.Read(self.cell, fn(data appMoveData) cells.Set<String> { data.busy.Clone() }) }
+
+    fn SetBusy(self, value cells.Set<String>) void { self.cell.Edit(fn(&data appMoveData) void capture(value) { data.busy = value.Clone() }) }
+
+    fn OnStarted(self, $handler fn(String, Device, String, bool) void) u64 { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveStarted> { data.startedEvent.Clone() }).Connect(fn(value appMoveStarted) void capture($handler) { handler(value.transfer, value.d, value.appId, value.incoming) }) }
+
+    fn EmitStarted(self, transfer String, d Device, appId String, incoming bool) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveStarted> { data.startedEvent.Clone() }).Emit(appMoveStarted { transfer = strings.Copy(transfer) d = d.Clone() appId = strings.Copy(appId) incoming = incoming }) }
+
+    fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveStarted> { data.startedEvent.Clone() }).Disconnect(id) }
+
+    fn OnProgress(self, $handler fn(String, i64, i64) void) u64 { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveProgress> { data.progressEvent.Clone() }).Connect(fn(value appMoveProgress) void capture($handler) { handler(value.transfer, value.done, value.total) }) }
+
+    fn EmitProgress(self, transfer String, done i64, total i64) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveProgress> { data.progressEvent.Clone() }).Emit(appMoveProgress { transfer = strings.Copy(transfer) done = done total = total }) }
+
+    fn ForgetProgress(self, id u64) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveProgress> { data.progressEvent.Clone() }).Disconnect(id) }
+
+    fn OnFinished(self, $handler fn(String, bool, String) void) u64 { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveFinished> { data.finishedEvent.Clone() }).Connect(fn(value appMoveFinished) void capture($handler) { handler(value.transfer, value.ok, value.message) }) }
+
+    fn EmitFinished(self, transfer String, ok bool, message String) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveFinished> { data.finishedEvent.Clone() }).Emit(appMoveFinished { transfer = strings.Copy(transfer) ok = ok message = strings.Copy(message) }) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveFinished> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnArrived(self, $handler fn(Device, String) void) u64 { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveArrived> { data.arrivedEvent.Clone() }).Connect(fn(value appMoveArrived) void capture($handler) { handler(value.d, value.appId) }) }
+
+    fn EmitArrived(self, d Device, appId String) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveArrived> { data.arrivedEvent.Clone() }).Emit(appMoveArrived { d = d.Clone() appId = strings.Copy(appId) }) }
+
+    fn ForgetArrived(self, id u64) void { cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveArrived> { data.arrivedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveStarted> { data.startedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveProgress> { data.progressEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveFinished> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data appMoveData) cells.Signal<appMoveArrived> { data.arrivedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Capabilities(self) cells.List<String> {
+        return cells.TextsOf([AppMoveOffer(), AppMoveResult()])
+    }
+
+    fn CanMoveTo(self, d Device) bool {
+        return d.Paired() && !d.Record().IsNull() && d.Record().Certificate() != "" && d.Incoming().Contains(AppMoveOffer()) && self.Route().Call(d)
+    }
+
+    fn HasOwner(self, name String) bool {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().Call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(name)])), "(b)", 2000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            return reply.GetChildValue(0).GetBoolean()
+        }
+        match failure {
+            Some(e): {
+                return false
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Exports(self, name String, appId String) bool {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().CallWith(name, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface())])), "(a{sv})", 1, 2000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return true
+        }
+        match failure {
+            Some(e): {
+                return false
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Address(self, appId String) String {
+        const a = AppMoveAlias(appId)
+        if self.HasOwner(a) return a
+        return strings.Copy(appId)
+    }
+
+    fn Supports(self, appId String) bool {
+        if !ValidAppId(appId) return false
+        var failure Option<values.Fault> = .None
+        while true {
+            const target = self.Address(appId)
+            const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "Get", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface()), appcore.VariantString("Available")])), "(v)", 1, 2000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            return reply.GetChildValue(0).GetVariant().GetBoolean()
+        }
+        match failure {
+            Some(e): {
+                return false
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Seal(self, d Device, transfer String, appId String) Result<values.Octets, values.Fault> {
+        if !ValidAppId(appId) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app cannot move")))
+        }
+        const target = self.Address(appId)
+        const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Capture", appcore.NoVariant(), "(v)", 1, 30000) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        const stateValue = reply.GetChildValue(0).GetVariant()
+        if !stateValue.IsOfType("(usvasa(svvi))") {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Unrecognized app state")))
+        }
+        if stateValue.GetChildValue(1).GetString() != appId {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app sent the state of another app")))
+        }
+        const files = appcore.NewVariantBuilder("a(sayay)")
+        var total i64 = 0
+        for portable in stateValue.GetChildValue(3).GetStrv().Items() {
+            const relative = AppMoveHomeRelative(portable)
+            if relative.IsNone() {
+                return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is outside your home folder and cannot move"), portable)))
+            }
+            const file = platform.FileForPath(values.JoinPath([self.Home(), cells.OrEmpty(relative)]))
+            var contents = values.NoOctets()
+            const got2 = appcore.LoadContentsAsync(file) else fault { return .Err(fault) }
+            contents = got2
+            total = total + i64.From(contents.Size())
+            if total > AppMoveMaxBundle() {
+                return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The open documents are too large to move")))
+            }
+            files.AddValue(appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(portable), AppMoveBytesVariant(AppMoveDigest(contents)), AppMoveBytesVariant(contents)])))
+        }
+        const bundle = appcore.VariantTuple(appcore.VariantsOf([appcore.VariantUint32(AppMoveVersion()), appcore.VariantString(appId), appcore.VariantVariant(stateValue), files.End()]))
+        const got2 = EnvelopeSeal(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppMoveContext(self.Config().DeviceId(), d.IdValue(), transfer, appId), values.RealMicros() / 1000000, bundle.GetDataAsBytes()) else fault { return .Err(fault) }
+        return .Ok(got2.Clone())
+    }
+
+    fn Move(self, d Device, transfer String, appId String) Result<bool, values.Fault> {
+        if !self.CanMoveTo(d) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot take apps from this device"), d.Name())))
+        }
+        if self.Waiting().Has(transfer) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This move is already running")))
+        }
+        self.EmitStarted(transfer, d, appId, false)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Seal(d, transfer, appId) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sealed = got.Clone()
+            const done = self.Offer(d, transfer, appId, sealed) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            self.Release(appId)
+            self.EmitFinished(transfer, true, "")
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFinished(transfer, false, e.Message)
+                return .Err(e.Clone())
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn Offer(self, d Device, transfer String, appId String, sealed values.Octets) Result<bool, values.Fault> {
+        const p = NewPacket(AppMoveOffer(), jsondoc.NoObject()).SetString("transfer", transfer).SetString("app", appId)
+        const audio = AppAudioCarryExport(appId)
+        if audio != "" {
+            discard p.SetString("audio", audio)
+        }
+        p.SetPayloadSize(i64.From(sealed.Size()))
+        const waiting = fibers.Current()
+        const resume = NewSourceFunc(fn() bool capture($waiting) {
+            waiting.Resume()
+            false
+        })
+        const pending = NewAppMovePending(d, resume)
+        self.Waiting().Set(strings.Copy(transfer), pending.Clone())
+        const timer = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        var left Option<values.Fault> = .None
+        while true {
+            const done = self.Payload().Serve(d, p, sealed, streams.NoCancellable()) else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done
+            self.EmitProgress(transfer, i64.From(sealed.Size()), i64.From(sealed.Size()))
+            if !pending.Done() {
+                const timer2 = timer.Clone()
+                const pending2 = pending.Clone()
+                const d2 = d.Clone()
+                timer.Set(sit.AddTimeoutSeconds(0, values.UintOfI32(AppMoveResultTimeout()), fn() bool capture($timer2, $pending2, $d2) {
+                    timer2.Set(0)
+                    pending2.SetDone(true)
+                    pending2.SetMessage(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s did not answer"), d2.Name()))
+                    AppMoveWake(pending2)
+                    return false
+                }))
+                pending.SetParked(true)
+                fibers.Pause()
+            }
+            break
+        }
+        if timer.Get() != 0 {
+            discard sit.RemoveSource(timer.Get())
+        }
+        discard self.Waiting().Unset(transfer)
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        if !pending.Ok() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", pending.Message() if pending.Message() != "" else i18n.Fill1(i18n.TrIn("singularity-nearby", "%s could not open the app"), d.Name())))
+        }
+        .Ok(true)
+    }
+
+    fn Release(self, appId String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const target = self.Address(appId)
+            const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 1, 10000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: " + appId + " moved but did not close here: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Forget(self, d Device) void {
+        const table = self.Waiting()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const pending = entry.Clone()
+            if !pending.Device().Same(d) || pending.Done() continue
+            pending.SetDone(true)
+            pending.SetMessage(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name()))
+            const pending2 = pending.Clone()
+            discard sit.AddIdle(200, fn() bool capture($pending2) {
+                AppMoveWake(pending2)
+                return false
+            })
+        }
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        if !d.Paired() || d.Record().IsNull() || d.Record().Certificate() == "" || !self.Route().Call(d) return
+        if p.PacketType() == AppMoveResult() {
+            const pending = values.ValueOr<AppMovePending>(self.Waiting().Get(cells.OrEmpty(p.GetString("transfer", .Some("")))), NoAppMovePending())
+            if pending.IsNull() || pending.Done() || !pending.Device().Same(d) return
+            pending.SetDone(true)
+            pending.SetOk(p.GetBool("ok", false))
+            pending.SetMessage(AppMoveShortMessage(cells.Or(p.GetString("message", .Some("")), "")))
+            AppMoveWake(pending)
+            return
+        }
+        if p.PacketType() != AppMoveOffer() return
+        const transfer = p.GetString("transfer", .Some(""))
+        const appId = p.GetString("app", .Some(""))
+        if !AppMoveValidTransfer(cells.OrEmpty(transfer)) || !ValidAppId(cells.OrEmpty(appId)) || !p.HasPayload() return
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const p2 = p.Clone()
+        const transfer2 = cells.CopyOption(transfer)
+        const appId2 = cells.CopyOption(appId)
+        fibers.Start(fn() void capture($owner, $d2, $p2, $transfer2, $appId2) {
+            owner.Receive(d2, p2, cells.OrEmpty(transfer2), cells.OrEmpty(appId2))
+        })
+    }
+
+    fn Answer(self, d Device, transfer String, ok bool, message String) void {
+        self.Send().Call(d, NewPacket(AppMoveResult(), jsondoc.NoObject()).SetString("transfer", transfer).SetBool("ok", ok).SetString("message", message))
+    }
+
+    fn Receive(self, d Device, p Packet, transfer String, appId String) void {
+        const key = d.IdValue() + "/" + transfer
+        if self.Busy().Has(key) return
+        if self.SeenRecently(key) {
+            self.Answer(d, transfer, false, i18n.TrIn("singularity-nearby", "This app was already received"))
+            return
+        }
+        discard self.Busy().Add(strings.Copy(key))
+        self.EmitStarted(transfer, d, appId, true)
+        var placed = cells.NullList<Placed>()
+        var failure Option<values.Fault> = .None
+        while true {
+            if p.PayloadSize() <= 0 || p.PayloadSize() > AppMoveMaxBundle() + 4096 {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app is too large to move")))
+                break
+            }
+            const got = self.Payload().Fetch(d, p, p.PayloadSize(), streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sealed = got.Clone()
+            self.EmitProgress(transfer, i64.From(sealed.Size()), i64.From(sealed.Size()))
+            var stamp i64 = 0
+            const got2 = EnvelopeOpen(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppMoveContext(d.IdValue(), self.Config().DeviceId(), transfer, appId), sealed) else fault {
+                failure = .Some(fault)
+                break
+            }
+            stamp = got2.Timestamp
+            const plain = got2.Plain.Clone()
+            const now = values.RealMicros() / 1000000
+            if stamp < now - AppMoveFreshness() || stamp > now + AppMoveFreshness() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app transfer expired")))
+                break
+            }
+            self.Seen().Set(strings.Copy(key), now)
+            const bundle = appcore.VariantFromBytes(AppMoveBundleType(), plain)
+            if !true {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
+                break
+            }
+            if bundle.GetChildValue(0).GetUint32() != AppMoveVersion() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "Update this device to receive apps from %s"), d.Name())))
+                break
+            }
+            if bundle.GetChildValue(1).GetString() != appId {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
+                break
+            }
+            if FindAppInfo(appId + ".desktop").IsNull() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app is not installed here")))
+                break
+            }
+            const stateValue = bundle.GetChildValue(2).GetVariant()
+            if !stateValue.IsOfType("(usvasa(svvi))") || stateValue.GetChildValue(1).GetString() != appId {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
+                break
+            }
+            const got3 = self.Place(bundle.GetChildValue(3), d.Name()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            placed = got3.Clone()
+            const done = self.Restore(appId, stateValue) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            AppAudioCarryImport(appId, AppMoveShortAudio(cells.Or(p.GetString("audio", .Some("")), "")))
+            self.Answer(d, transfer, true, "")
+            self.EmitFinished(transfer, true, "")
+            self.EmitArrived(d, appId)
+            placed = cells.NullList<Placed>()
+            break
+        }
+        match failure {
+            Some(e): {
+                if !placed.IsNull() {
+                    self.Undo(placed)
+                }
+                self.Answer(d, transfer, false, e.Message)
+                self.EmitFinished(transfer, false, e.Message)
+            }
+            None: {}
+        }
+        discard self.Busy().Remove(key)
+    }
+
+    fn SeenRecently(self, key String) bool {
+        const now = values.RealMicros() / 1000000
+        const stale = cells.Texts()
+        const table = self.Seen()
+        for key2 in table.Keys().Items() {
+            const entry = table.At(key2)
+            if entry < now - AppMoveFreshness() * 2 {
+                stale.Add(strings.Copy(key2))
+            }
+        }
+        for k in stale.Items() {
+            discard self.Seen().Unset(k)
+        }
+        return self.Seen().Has(key)
+    }
+
+    fn Place(self, files appcore.Variant, from String) Result<cells.List<Placed>, values.Fault> {
+        const checked = cells.Texts()
+        var i u64 = 0
+        while i < values.UlongOfI32(files.NChildren()) {
+            const entry = files.GetChildValue(values.IntOfU64(i))
+            const relative = AppMoveHomeRelative(entry.GetChildValue(0).GetString())
+            if relative.IsNone() || checked.Contains(cells.OrEmpty(relative)) {
+                return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app tried to write outside your home folder")))
+            }
+            const data = entry.GetChildValue(2).GetDataAsBytes().Copy()
+            if !AppMoveSameBytes(AppMoveDigest(data), entry.GetChildValue(1).GetDataAsBytes()) {
+                return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "A document arrived damaged")))
+            }
+            checked.Add(cells.OrEmpty(relative))
+            i = values.AddU64(i, 1)
+        }
+        const placed = cells.Handles<Placed>()
+        var failure Option<values.Fault> = .None
+        while true {
+            var i2 u64 = 0
+            while i2 < values.UlongOfI32(files.NChildren()) {
+                const entry = files.GetChildValue(values.IntOfU64(i2))
+                const data = entry.GetChildValue(2).GetDataAsBytes().Copy()
+                const target = platform.FileForPath(values.JoinPath([self.Home(), checked.At(values.IntOfU64(i2))]))
+                const done = self.EnsureInside(target) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                const item = NewPlaced()
+                item.SetTarget(target.Clone())
+                placed.Add(item.Clone())
+                var info = platform.NoFileInfo()
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got = platform.QueryInfo(target, false) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    info = got.Clone()
+                    break
+                }
+                match failure2 {
+                    Some(raised): {
+                        if raised.Matches("GLib.IOError.NOT_FOUND") {
+                        } else {
+                            failure = .Some(raised.Clone())
+                            break
+                        }
+                    }
+                    None: {}
+                }
+                if !info.IsNull() {
+                    if info.GetFileType() != platform.FileKind.Regular {
+                        failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not a document here"), cells.OrEmpty(target.GetBasename()))))
+                        break
+                    }
+                    var existing = values.NoOctets()
+                    const got = appcore.LoadContentsAsync(target) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    existing = got
+                    if AppMoveSameBytes(existing, data) {
+                        i2 = values.AddU64(i2, 1)
+                        continue
+                    }
+                    const got2 = self.KeepCopy(target, from) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    item.SetKept(got2.Clone())
+                }
+                const done2 = values.WriteFile(cells.OrEmpty(target.GetPath()), data) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done2
+                item.SetWritten(true)
+                i2 = values.AddU64(i2, 1)
+            }
+            if !failure.IsNone() break
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Undo(placed)
+                return .Err(e.Clone())
+            }
+            None: {}
+        }
+        return .Ok(placed)
+    }
+
+    fn EnsureInside(self, target platform.File) Result<bool, values.Fault> {
+        const root = platform.FileForPath(self.Home())
+        var dir = target.GetParent()
+        const missing = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        while !dir.IsNull() && !dir.Equal(root) {
+            var info = platform.NoFileInfo()
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = platform.QueryInfo(dir, false) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                info = got.Clone()
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.IOError.NOT_FOUND") {
+                    } else {
+                        return .Err(raised.Clone())
+                    }
+                }
+                None: {}
+            }
+            if info.IsNull() {
+                missing.Insert(0, dir.Clone())
+            } else {
+                if info.GetFileType() != platform.FileKind.Directory {
+                    return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app tried to write outside your home folder")))
+                }
+            }
+            dir = dir.GetParent()
+        }
+        if dir.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app tried to write outside your home folder")))
+        }
+        for m in missing.Items() {
+            const got = platform.MakeDirectory(m) else fault { return .Err(fault) }
+        }
+        .Ok(true)
+    }
+
+    fn KeepCopy(self, target platform.File, from String) Result<platform.File, values.Fault> {
+        const name = target.GetBasename()
+        const dot = values.LastIndexOfChar(cells.OrEmpty(name), 46, 0)
+        const stem Option<String> = .Some(cells.Substring(cells.OrEmpty(name), 0, dot)) if dot > 0 else cells.CopyOption(name)
+        const ext = cells.Substring(cells.OrEmpty(name), dot, -1) if dot > 0 else ""
+        const whenValue = platform.DateTimeNowLocal().Format("%Y-%m-%d %H.%M.%S")
+        for n in range(1, 100, 1) {
+            const label = i18n.Fill3(i18n.TrIn("singularity-nearby", "%s (kept before %s arrived, %s)"), cells.OrEmpty(stem), from, whenValue) if n == 1 else i18n.Fill(i18n.TrIn("singularity-nearby", "%s (kept before %s arrived, %s, %d)"), values.PlainTexts(values.TextList([cells.OrEmpty(stem), strings.Copy(from), strings.Copy(whenValue), format.I32(n)])))
+            const copy = target.GetParent().GetChild(label + ext)
+            if copy.QueryExists() continue
+            const got = platform.MoveFile(target, copy, 4) else fault { return .Err(fault) }
+            return .Ok(copy.Clone())
+        }
+        return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "Cannot keep the copy of %s that is already here"), cells.OrEmpty(name))))
+    }
+
+    fn Undo(self, placed cells.List<Placed>) void {
+        for i in range(placed.Size() - 1, 0 - 1, -1) {
+            const item = placed.At(i)
+            var failure Option<values.Fault> = .None
+            while true {
+                if item.Written() {
+                    const got = item.Target().Delete() else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                }
+                if !item.Kept().IsNull() {
+                    const got = platform.MoveFile(item.Kept(), item.Target(), 4) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("nearby: cannot put back " + cells.OrEmpty(item.Target().GetPath()) + ": " + e.Message)
+                }
+                None: {}
+            }
+        }
+    }
+
+    fn Restore(self, appId String, stateValue appcore.Variant) Result<bool, values.Fault> {
+        var target = self.Address(appId)
+        if !self.Exports(target, appId) {
+            const done = self.Launch(appId) else fault { return .Err(fault) }
+            discard done
+            target = self.Address(appId)
+        }
+        const got = self.CallRestore(target, appId, stateValue) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        const differences = reply.GetChildValue(0).GetStrv()
+        if differences.Size() > 0 {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got2 = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 1, 10000) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                break
+            }
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Couldn't restore the app exactly here")))
+        }
+        .Ok(true)
+    }
+
+    fn CallRestore(self, target String, appId String, stateValue appcore.Variant) Result<appcore.Variant, values.Fault> {
+        const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Restore", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantVariant(stateValue)])), "(as)", 1, 120000) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn Launch(self, appId String) Result<bool, values.Fault> {
+        const info = FindAppInfo(appId + ".desktop")
+        const exe Option<String> = .Some(info.GetExecutable()) if !info.IsNull() else .None
+        if exe.IsNone() || FindProgram(cells.OrEmpty(exe)).IsNone() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app is not installed here")))
+        }
+        const up = values.NewFlagVar(false)
+        const taken = self.HasOwner(appId)
+        var watch u32 = 0
+        const timer = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const waiting = fibers.Current()
+        const resume = NewSourceFunc(fn() bool capture($waiting) {
+            waiting.Resume()
+            false
+        })
+        const up2 = up.Clone()
+        const resume3 = resume.Clone()
+        const watchAlias = WatchBusName(self.Bus(), AppMoveAlias(appId), fn(there bool) void capture($up2, $resume3) {
+            if !there || up2.Get() { return }
+            up2.Set(true)
+            discard resume3.Call()
+        })
+        if !taken {
+            const up3 = up.Clone()
+            const resume4 = resume.Clone()
+            watch = WatchBusName(self.Bus(), appId, fn(there bool) void capture($up3, $resume4) {
+                if !there || up3.Get() { return }
+                up3.Set(true)
+                discard resume4.Call()
+            })
+        }
+        const timer2 = timer.Clone()
+        const resume2 = resume.Clone()
+        timer.Set(sit.AddTimeoutSeconds(0, values.UintOfI32(AppMoveStartTimeout()), fn() bool capture($timer2, $resume2) {
+            timer2.Set(0)
+            discard resume2.Call()
+            return false
+        }))
+        var left Option<values.Fault> = .None
+        while true {
+            const launcher = streams.NewSubprocessLauncher(0)
+            const got = launcher.Spawnv(cells.TextsOf([cells.OrEmpty(FindProgram(cells.OrEmpty(exe))), "--gapplication-service"])) else fault {
+                left = .Some(fault)
+                break
+            }
+            if !up.Get() {
+                fibers.Pause()
+            }
+            break
+        }
+        if watch != 0 {
+            self.Bus().Unsubscribe(watch)
+        }
+        self.Bus().Unsubscribe(watchAlias)
+        if timer.Get() != 0 {
+            discard sit.RemoveSource(timer.Get())
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        if !up.Get() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app did not start here")))
+        }
+        .Ok(true)
+    }
+}
+
+fn NoAppMove() AppMove { AppMove { cell = cells.NullCell<appMoveData>() } }
+
+fn appMoveFields() appMoveData {
+
+    appMoveData {
+        send = NoMoveSend()
+        route = NoMoveRoute()
+        payload = NoMovePayload()
+        bus = appcore.NoBusLink()
+        config = NoUserConfig()
+        home = ""
+        waiting = cells.TextMap<AppMovePending>(fn(value AppMovePending) AppMovePending { value.Clone() })
+        seen = cells.TextMap<i64>(fn(value i64) i64 { value })
+        busy = cells.TextSet()
+        startedEvent = cells.NewSignal<appMoveStarted>()
+        progressEvent = cells.NewSignal<appMoveProgress>()
+        finishedEvent = cells.NewSignal<appMoveFinished>()
+        arrivedEvent = cells.NewSignal<appMoveArrived>()
+    }
+}
+
+fn freshAppMove() AppMove {
+
+    AppMove { cell = cells.NewCell(appMoveFields()) }
+}
+
+fn NewAppMove(send MoveSend, route MoveRoute, payload MovePayload, bus appcore.BusLink, config UserConfig, home String) AppMove {
+    const made = freshAppMove()
+    made.SetSend(send.Clone())
+    made.SetRoute(route.Clone())
+    made.SetPayload(payload.Clone())
+    made.SetBus(bus.Clone())
+    made.SetConfig(config.Clone())
+    made.SetHome(strings.Copy(home))
+    made
+}
+
+fn AppMoveOffer() String { "sinty.app.move" }
+
+fn AppMoveResult() String { "sinty.app.move.result" }
+
+fn AppMoveVersion() u32 { 1 }
+
+fn AppMoveMaxBundle() i64 { i64.From(256 * 1024 * 1024) }
+
+fn AppMoveFreshness() i64 { 300 }
+
+fn AppMoveInterface() String { "dev.sinty.Migration1" }
+
+fn AppMoveBundleType() String { "(usva(sayay))" }
+
+fn AppMoveResultTimeout() i32 { 180 }
+
+fn AppMoveStartTimeout() i32 { 20 }
+
+fn AppMoveObjectPath(appId String) String {
+    return "/" + values.Replaced(values.Replaced(appId, ".", "/"), "-", "_")
+}
+
+fn AppMoveContext(sender String, receiver String, transfer String, appId String) String {
+    return cells.Join("\n", cells.TextsOf([AppMoveOffer(), strings.Copy(sender), strings.Copy(receiver), strings.Copy(transfer), strings.Copy(appId)]))
+}
+
+fn AppMoveAlias(appId String) String {
+    return appId + ".Migration"
+}
+
+fn AppMoveWake(pending AppMovePending) void {
+    if !pending.Parked() return
+    pending.SetParked(false)
+    discard pending.Callback().Call()
+}
+
+fn AppMoveShortAudio(text String) String {
+    return "" if cells.Length(text) > 256 else strings.Copy(text)
+}
+
+fn AppMoveShortMessage(text String) String {
+    const clean = cells.Strip(values.Replaced(values.ValidText(text), "\n", " "))
+    return cells.Substring(clean, 0, cells.CharOffset(clean, 200)) if cells.CharCount(clean) > 200 else strings.Copy(clean)
+}
+
+fn AppMoveValidTransfer(transfer String) bool {
+    if cells.Length(transfer) < 16 || cells.Length(transfer) > 64 return false
+    for i in range(0, cells.Length(transfer), 1) {
+        const c = cells.ByteAt(transfer, i)
+        if !cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) && c != 45 && c != 95 return false
+    }
+    return true
+}
+
+fn AppMoveHomeRelative(portable String) Option<String> {
+    if !strings.StartsWith(portable, "~/") return .None
+    const rest = cells.Substring(portable, 2, -1)
+    if rest == "" || cells.Length(rest) > 4096 return .None
+    for part in cells.Split(rest, "/", 0).Items() {
+        if part == "" || part == "." || part == ".." return .None
+    }
+    return .Some(strings.Copy(rest))
+}
+
+fn AppMoveDigest(data values.Octets) values.Octets {
+    const sum = platform.NewChecksum(platform.ChecksumType.Sha256)
+    sum.Update(data, data.Size())
+    const result = values.NewOctets(32)
+    var len = values.UlongOfI32(result.Size())
+    const digest = sum.GetDigest()
+    result.Write(0, digest, 0, digest.Size())
+    len = values.UlongOfI32(digest.Size())
+    return result.Copy()
+}
+
+fn AppMoveBytesVariant(data values.Octets) appcore.Variant {
+    return appcore.VariantFromBytes("ay", data.Copy())
+}
+
+fn AppMoveSameBytes(a values.Octets, b values.Octets) bool {
+    return a.Size() == b.Size() && (a.Size() == 0 || values.CompareBytes(a, 0, b, 0, a.Size()) == 0)
+}
+
+struct tlsMovePayloadData {
+    config UserConfig
+    system SystemConfig
+}
+
+struct TlsMovePayload implements cells.Handle<TlsMovePayload> {
+    base MovePayload
+    cell cells.Cell<tlsMovePayloadData>
+
+    fn Clone(self) TlsMovePayload { TlsMovePayload { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other TlsMovePayload) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data tlsMovePayloadData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data tlsMovePayloadData) void capture(value) { data.config = value.Clone() }) }
+
+    fn System(self) SystemConfig { cells.Read(self.cell, fn(data tlsMovePayloadData) SystemConfig { data.system.Clone() }) }
+
+    fn SetSystem(self, value SystemConfig) void { self.cell.Edit(fn(&data tlsMovePayloadData) void capture(value) { data.system = value.Clone() }) }
+
+    fn Serve(self, d Device, p Packet, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        if d.Link().IsNull() || d.Record().IsNull() {
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name())))
+        }
+        const got = NewPayloadServer(self.System()) else fault { return .Err(fault) }
+        const server = got.Clone()
+        p.SetPayloadPort(server.Port())
+        d.Link().Send(p)
+        const got2 = TlsOwnCertificate(self.Config()) else fault { return .Err(fault) }
+        const done = server.Serve(streams.InputFromOctets(data), i64.From(data.Size()), got2, d.Record().Certificate(), cancellable, NoProgressFunc()) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn Fetch(self, d Device, p Packet, limit i64, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if d.Link().IsNull() || d.Record().IsNull() {
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name())))
+        }
+        if p.PayloadSize() < 0 || p.PayloadSize() > limit {
+            return .Err(values.NewFault("GLib.IOError.MESSAGE_TOO_LARGE", i18n.TrIn("singularity-nearby", "The app is too large to move")))
+        }
+        const got = TlsOwnCertificate(self.Config()) else fault { return .Err(fault) }
+        const got2 = ConnectPayload(d.Link().Address(), p.PayloadPort(), got, d.Record().Certificate(), cancellable) else fault { return .Err(fault) }
+        const tls = got2.Clone()
+        const buffer = values.NewOctets(values.IntOfI64(p.PayloadSize()))
+        var left Option<values.Fault> = .None
+        while true {
+            var read u64 = 0
+            var count i64 = 0
+            const got3 = tls.Input().ReadAll(buffer, &count, cancellable) else fault {
+                left = .Some(fault)
+                break
+            }
+            read = values.UlongOfI64(count)
+            if read != values.UlongOfI32(buffer.Size()) {
+                left = .Some(values.NewFault("GLib.IOError.PARTIAL_INPUT", i18n.TrIn("singularity-nearby", "The app arrived incomplete")))
+                break
+            }
+            break
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got3 = tls.Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        return .Ok(buffer.Copy())
+    }
+}
+
+fn NoTlsMovePayload() TlsMovePayload { TlsMovePayload { base = NoMovePayload() cell = cells.NullCell<tlsMovePayloadData>() } }
+
+fn tlsMovePayloadFields() tlsMovePayloadData {
+
+    tlsMovePayloadData {
+        config = NoUserConfig()
+        system = NoSystemConfig()
+    }
+}
+
+fn freshTlsMovePayload() TlsMovePayload {
+    const cell0 = cells.NewCell(tlsMovePayloadFields())
+    TlsMovePayload { base = MovePayload { cell = cells.NewCell(movePayloadFields()) sort = .TlsMovePayload(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewTlsMovePayload(config UserConfig, system SystemConfig) TlsMovePayload {
+    const made = freshTlsMovePayload()
+    made.SetConfig(config.Clone())
+    made.SetSystem(system.Clone())
+    made
+}
+
+struct movePayloadData {
+    made bool
+}
+
+enum movePayloadSort {
+    Plain
+    TlsMovePayload(cells.Cell<tlsMovePayloadData>)
+}
+
+methods movePayloadSort {
+    fn Clone(self) movePayloadSort {
+        match self {
+            Plain: .Plain
+            TlsMovePayload(held): .TlsMovePayload(held.Clone())
+        }
+    }
+
+    fn asTlsMovePayload(self, node MovePayload) TlsMovePayload {
+        match self {
+            TlsMovePayload(held): TlsMovePayload { base = node.Clone() cell = held.Clone() }
+            _: NoTlsMovePayload()
+        }
+    }
+
+    fn isTlsMovePayload(self) bool {
+        match self {
+            TlsMovePayload(_held): true
+            _: false
+        }
+    }
+}
+
+struct MovePayload implements cells.Handle<MovePayload> {
+    cell cells.Cell<movePayloadData>
+    sort movePayloadSort
+
+    fn Clone(self) MovePayload { MovePayload { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other MovePayload) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Serve(self, d Device, p Packet, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        if self.IsTlsMovePayload() return self.AsTlsMovePayload().Serve(d, p, data, cancellable)
+        panic("abstract")
+    }
+
+    fn Fetch(self, d Device, p Packet, limit i64, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if self.IsTlsMovePayload() return self.AsTlsMovePayload().Fetch(d, p, limit, cancellable)
+        panic("abstract")
+    }
+
+    fn AsTlsMovePayload(self) TlsMovePayload { self.sort.asTlsMovePayload(self) }
+
+    fn IsTlsMovePayload(self) bool { self.sort.isTlsMovePayload() }
+}
+
+fn NoMovePayload() MovePayload { MovePayload { cell = cells.NullCell<movePayloadData>() sort = .Plain } }
+
+fn movePayloadFields() movePayloadData {
+
+    movePayloadData {
+        made = true
+    }
+}

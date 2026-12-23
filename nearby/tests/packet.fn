@@ -1,0 +1,249 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn ownInstance() String { "self_self_self_self_self_self_self" }
+
+fn peerInstance() String { "peer_peer_peer_peer_peer_peer_pe" }
+
+fn bytesOf(given [i32]) values.Octets { values.OctetsOfInts(given) }
+
+fn testFolder(name String) String {
+    const path = values.JoinPath([values.TemporaryDirectory(), name + "-" + values.NewUuid()])
+    discard values.MakeDirectories(path)
+    path
+}
+
+fn addName(data values.Octets, name String, tail [i32]) void {
+    DnsNameWrite(data, name)
+    data.AddAll(bytesOf(tail))
+}
+
+fn addSized(data values.Octets, part values.Octets) void {
+    data.AddAll(bytesOf([0, part.Size()]))
+    data.AddAll(part)
+}
+
+test "a packet survives being written and read" {
+    const p = NewPacket(PacketShare(), jsondoc.NewObject())
+    discard p.SetString("filename", "photo \"1\".jpg")
+    discard p.SetInt("numberOfFiles", 2)
+    discard p.SetBool("open", true)
+    discard p.SetStrv("list", cells.TextsOf(["a", "b"]))
+    p.SetPayloadSize(1234)
+    p.SetPayloadPort(1739)
+    const line = p.Serialize()
+    expect(strings.EndsWith(line, "\n") && cells.IndexOfChar(line, 10, 0) == cells.Length(line) - 1)
+    const q = PacketParse(line) else { return expect(false) }
+    expect(q.PacketType() == PacketShare())
+    expect(cells.IsText(q.GetString("filename", .None), "photo \"1\".jpg"))
+    expect(q.GetInt("numberOfFiles", 0) == 2 && q.GetBool("open", false))
+    const list = q.GetStrv("list")
+    expect(list.Size() == 2 && list.At(1) == "b")
+    expect(q.HasPayload() && q.PayloadSize() == 1234 && q.PayloadPort() == 1739 && q.IdValue() > 0)
+}
+
+test "a packet without a port has no payload" {
+    const q = PacketParse("{\"id\":1,\"type\":\"kdeconnect.ping\",\"body\":{}}") else { return expect(false) }
+    expect(!q.HasPayload() && q.PayloadSize() == -1 && !strings.Contains(q.Serialize(), "payloadSize"))
+    const r = PacketParse("{\"id\":1,\"type\":\"kdeconnect.share.request\",\"body\":{},\"payloadSize\":10}") else { return expect(false) }
+    expect(!r.HasPayload())
+}
+
+test "values of another type are understood" {
+    const line = "{\"id\":\"1518846484880\",\"type\":\"kdeconnect.battery\",\"body\":{\"currentCharge\":\"57\",\"isCharging\":1,\"x\":2.0}}"
+    const q = PacketParse(line) else { return expect(false) }
+    expect(q.IdValue() == 1518846484880)
+    expect(q.GetInt("currentCharge", 0) == 57 && q.GetBool("isCharging", false) && q.GetInt("x", 0) == 2)
+    expect(q.GetInt("missing", 7) == 7 && cells.IsText(q.GetString("missing", .Some("d")), "d") && q.GetStrv("missing").Size() == 0)
+}
+
+test "what is not a packet is refused" {
+    for line in cells.TextsOf(["", "not json", "[]", "{\"body\":{}}", "{\"type\":5,\"body\":{}}", "{\"type\":\"x\",\"body\":[]}"]).Items() {
+        const refused = match PacketParse(line) {
+            Ok(packet): packet.IsNull()
+            Err(e): e.Message != ""
+        }
+        expect(refused)
+    }
+}
+
+test "device ids and names are checked" {
+    expect(PacketValidDeviceId(.Some("0123456789abcdef0123456789abcdef")))
+    expect(PacketValidDeviceId(.Some("_0123456789abcdef0123456789abcdef_")))
+    expect(!PacketValidDeviceId(.Some("short")))
+    expect(!PacketValidDeviceId(.Some("0123456789abcdef0123456789abcdef/")))
+    expect(!PacketValidDeviceId(.None))
+    expect(PacketFilterName(.Some("Mirko's <Phone>!")) == "Mirkos Phone")
+    expect(cells.Length(PacketFilterName(.Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))) == 32)
+}
+
+test "both sides show the same pairing code" {
+    const a = bytesOf([1, 2, 3])
+    const b = bytesOf([1, 2, 4])
+    const one = PacketVerificationCode(a, b, 1700000000)
+    expect(one == PacketVerificationCode(b, a, 1700000000))
+    expect(cells.Length(one) == 8 && one == values.Up(one))
+    const whole = bytesOf([1, 2, 4, 1, 2, 3])
+    whole.AddAll(values.OctetsOfText("1700000000"))
+    expect(one == values.Up(cells.Substring(platform.ComputeForOctets(platform.ChecksumType.Sha256, whole), 0, 8)))
+    expect(PacketVerificationCode(a, b, 1700000001) != one)
+}
+
+test "a made certificate names the device" {
+    const pair = CertsGenerate("0123456789abcdef0123456789abcdef") else { return expect(false) }
+    expect(strings.StartsWith(pair.CertPem, "-----BEGIN CERTIFICATE-----") && strings.Contains(pair.KeyPem, "PRIVATE KEY"))
+    const name = CertsCommonName(pair.CertPem) else { return expect(false) }
+    expect(name == "0123456789abcdef0123456789abcdef")
+    const der = CertsPublicKeyDer(pair.CertPem) else { return expect(false) }
+    expect(der.Size() > 60)
+    const read = streams.CertificateFromPem(pair.CertPem + "\n" + pair.KeyPem) else { return expect(false) }
+    expect(!read.IsNull())
+}
+
+test "an announced device is found" {
+    const m = NewMdns()
+    m.SetInstance(ownInstance())
+    const foundId = values.NewTextVar("")
+    const foundPort = values.NewIntVar(0)
+    const foundAddress = values.NewTextVar("")
+    const id2 = foundId.Clone()
+    const port2 = foundPort.Clone()
+    const address2 = foundAddress.Clone()
+    discard m.OnFound(fn(address InetAddress, port i32, id String, protocol i32) void capture($id2, $port2, $address2) {
+        id2.Set(strings.Copy(id))
+        port2.Set(port)
+        address2.Set(address.ToText())
+        expect(protocol == 8)
+    })
+    const kind = "_kdeconnect._udp.local"
+    const instance = peerInstance() + "." + kind
+    const b = bytesOf([0, 0, 0x84, 0, 0, 0, 0, 3, 0, 0, 0, 1])
+    addName(b, kind, [0, 12, 0, 1, 0, 0, 0x11, 0x94])
+    const pointer = values.NewOctets(0)
+    DnsNameWrite(pointer, instance)
+    addSized(b, pointer)
+    addName(b, instance, [0, 33, 0x80, 1, 0, 0, 0, 120])
+    const place = bytesOf([0, 0, 0, 0, 0x06, 0xb4])
+    DnsNameWrite(place, "peerhost.local")
+    addSized(b, place)
+    addName(b, instance, [0, 16, 0x80, 1, 0, 0, 0x11, 0x94])
+    const words = values.NewOctets(0)
+    for item in cells.TextsOf(["id=" + peerInstance(), "protocol=8"]).Items() {
+        words.AddAll(bytesOf([cells.Length(item)]))
+        words.AddAll(values.OctetsOfText(item))
+    }
+    addSized(b, words)
+    addName(b, "peerhost.local", [0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 10, 77, 0, 2])
+    m.Parse(b, AddressFromText("192.168.1.9"))
+    expect(foundId.Get() == peerInstance())
+    expect(foundPort.Get() == 1716)
+    expect(foundAddress.Get() == "10.77.0.2")
+}
+
+test "only questions about this device are answered" {
+    const m = NewMdns()
+    m.SetInstance(ownInstance())
+    const kind = "_kdeconnect._udp.local"
+    expect(m.Answers(kind, 12) && m.Answers(ownInstance() + "." + kind, 33))
+    expect(m.Answers("Self_self_self_self_self_self_self." + kind, 16))
+    expect(m.Answers(ownInstance() + ".local", 1) && m.Answers(ownInstance() + ".local", 255))
+    expect(!m.Answers(ownInstance() + ".local", 28))
+    expect(!m.Answers(peerInstance() + "." + kind, 33) && !m.Answers(kind, 33))
+}
+
+test "shortened names are followed and loops are refused" {
+    const data = bytesOf([3, 102, 111, 111, 5, 108, 111, 99, 97, 108, 0, 3, 98, 97, 114, 0xc0, 0])
+    var pos = 11
+    expect(cells.IsText(DnsNameRead(data, &pos), "bar.foo.local"))
+    expect(pos == 17)
+    pos = 0
+    expect(DnsNameRead(bytesOf([0xc0, 0]), &pos).IsNone())
+}
+
+test "names of files are made safe" {
+    expect(FilesSafeName(.Some("../../etc/passwd")) == "passwd" && FilesSafeName(.Some(".bashrc")) == "bashrc")
+    expect(FilesSafeName(.Some("")) == "file" && FilesSafeName(.Some("a\nb.txt")) == "a b.txt")
+    const folder = testFolder("nearby-test")
+    const first = values.JoinPath([strings.Copy(folder), "x.txt"])
+    expect(FilesUniquePath(folder, "x.txt") == first)
+    expect(values.WriteFile(first, values.OctetsOfText("1")).IsOk())
+    expect(FilesUniquePath(folder, "x.txt") == values.JoinPath([strings.Copy(folder), "x (1).txt"]))
+    discard values.RemoveFile(first)
+    discard values.RemoveFile(folder)
+}
+
+test "plugins are switched for each device" {
+    const system = NewSystemConfig()
+    const d = NewDevice("0123456789abcdef0123456789abcdef")
+    expect(!d.PluginEnabled("ping", system))
+    d.SetRecord(NewDeviceRecord(d.IdValue()))
+    d.SetPairState(.Paired)
+    expect(d.PluginEnabled("ping", system) && !d.PluginEnabled("runcommand", system))
+    d.SetPlugin("runcommand", true)
+    expect(d.PluginEnabled("runcommand", system))
+    system.SetAllowRunCommands(false)
+    expect(!d.PluginEnabled("runcommand", system))
+    d.SetPlugin("clipboard", false)
+    expect(!d.PluginEnabled("clipboard", system))
+    d.SetPlugin("clipboard", true)
+    expect(d.PluginEnabled("clipboard", system))
+}
+
+test "received files are remembered" {
+    const folder = testFolder("nearby-history")
+    const file = values.JoinPath([strings.Copy(folder), "received.json"])
+    const photo = values.JoinPath([strings.Copy(folder), "photo.jpg"])
+    expect(values.WriteFile(photo, values.OctetsOfText("12345")).IsOk())
+    const h = NewReceivedHistory(file)
+    const changes = values.NewIntVar(0)
+    const told = changes.Clone()
+    discard h.OnChanged(fn() void capture($told) { told.Set(told.Get() + 1) })
+    h.Load()
+    expect(h.Entries().Size() == 0)
+    h.Add(photo, "dev1", "Pixel")
+    h.Add(values.JoinPath([strings.Copy(folder), "gone.pdf"]), "dev1", "Pixel")
+    expect(h.Entries().Size() == 2)
+    expect(strings.EndsWith(h.Entries().At(0).Path(), "gone.pdf") && h.Entries().At(1).Size() == 5)
+    const d = h.Entries().At(1).ToDict()
+    expect(d.At("name").GetString() == "photo.jpg" && d.At("exists").GetBoolean())
+    expect(!h.Entries().At(0).ToDict().At("exists").GetBoolean())
+    const again = NewReceivedHistory(file)
+    again.Load()
+    expect(again.Entries().Size() == 2 && again.Entries().At(1).DeviceName() == "Pixel")
+    h.Forget(photo)
+    expect(h.Entries().Size() == 1)
+    h.Forget("/nope")
+    var index = 0
+    while index < ReceivedHistoryLimit() + 5 {
+        h.Add(photo, "dev1", "Pixel")
+        index += 1
+    }
+    expect(h.Entries().Size() == ReceivedHistoryLimit())
+    h.Clear()
+    expect(h.Entries().Size() == 0)
+    expect(changes.Get() == ReceivedHistoryLimit() + 5 + 4)
+    discard values.RemoveFile(photo)
+    discard values.RemoveFile(file)
+    discard values.RemoveFile(folder)
+}
+
+test "transfers and notifications are described" {
+    const t = NewTransferInfo("t1")
+    t.SetDeviceId("dev")
+    t.SetBatch("b")
+    t.SetName("a.txt")
+    t.SetTotal(10)
+    const d = t.ToDict()
+    expect(d.At("state").GetString() == "running" && d.At("batch").GetString() == "b" && d.At("total").GetInt64() == 10)
+    const n = NewPhoneNotification("k1")
+    n.SetReplyId("r")
+    n.SetActions(cells.TextsOf(["Snooze"]))
+    const nd = n.ToDict()
+    expect(nd.At("can-reply").GetBoolean() && nd.At("actions").GetStrv().At(0) == "Snooze")
+}

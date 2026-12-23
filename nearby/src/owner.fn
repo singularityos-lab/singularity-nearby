@@ -1,0 +1,305 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.platform
+import sinty.values
+import sit
+import std.text as strings
+
+struct ownerData {
+    contacts cells.Map<String, String>
+    monitor platform.FileMonitor
+    reload u32
+    watch u32
+    contactsDir String
+    email String
+    hash String
+    changedEvent cells.Signal<bool>
+}
+
+struct Owner implements cells.Handle<Owner> {
+    cell cells.Cell<ownerData>
+
+    fn Clone(self) Owner { Owner { cell = self.cell.Clone() } }
+
+    fn Same(self, other Owner) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Contacts(self) cells.Map<String, String> { cells.Read(self.cell, fn(data ownerData) cells.Map<String, String> { data.contacts.Clone() }) }
+
+    fn SetContacts(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.contacts = value.Clone() }) }
+
+    fn Monitor(self) platform.FileMonitor { cells.Read(self.cell, fn(data ownerData) platform.FileMonitor { data.monitor.Clone() }) }
+
+    fn SetMonitor(self, value platform.FileMonitor) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.monitor = value.Clone() }) }
+
+    fn Reload(self) u32 { cells.Read(self.cell, fn(data ownerData) u32 { data.reload }) }
+
+    fn SetReload(self, value u32) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.reload = value }) }
+
+    fn Watch(self) u32 { cells.Read(self.cell, fn(data ownerData) u32 { data.watch }) }
+
+    fn SetWatch(self, value u32) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.watch = value }) }
+
+    fn ContactsDir(self) String { cells.Read(self.cell, fn(data ownerData) String { strings.Copy(data.contactsDir) }) }
+
+    fn SetContactsDir(self, value String) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.contactsDir = strings.Copy(value) }) }
+
+    fn Email(self) String { cells.Read(self.cell, fn(data ownerData) String { strings.Copy(data.email) }) }
+
+    fn SetEmail(self, value String) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.email = strings.Copy(value) }) }
+
+    fn Hash(self) String { cells.Read(self.cell, fn(data ownerData) String { strings.Copy(data.hash) }) }
+
+    fn SetHash(self, value String) void { self.cell.Edit(fn(&data ownerData) void capture(value) { data.hash = strings.Copy(value) }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data ownerData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data ownerData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data ownerData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data ownerData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Start(self) void {
+        self.LoadContacts()
+        var failure Option<values.Fault> = .None
+        while true {
+            const dir = platform.FileForPath(self.ContactsDir())
+            discard values.MakeDirectories(self.ContactsDir())
+            const got = platform.MonitorFile(dir, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            self.SetMonitor(got.Clone())
+            const owner2 = self.Clone()
+            self.Monitor().OnChanged(fn() void capture($owner2) {
+                if owner2.Reload() != 0 {
+                    discard sit.RemoveSource(owner2.Reload())
+                }
+                const owner = owner2.Clone()
+                owner2.SetReload(sit.AddTimeout(0, 500, fn() bool capture($owner) {
+                    owner.SetReload(0)
+                    owner.LoadContacts()
+                    owner.EmitChanged()
+                    return false
+                }))
+            })
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: contacts are not watched: " + e.Message)
+            }
+            None: {}
+        }
+        const link = ConnectBus(false) else e {
+            values.Debug("nearby: accounts are not watched: " + e.Message)
+            return
+        }
+        const asking = link.Clone()
+        const owner3 = self.Clone()
+        self.SetWatch(WatchBusName(link, OwnerWatchAccountsBus(), fn(there bool) void capture($asking, $owner3) {
+            if !there {
+                owner3.UseEmail("")
+                return
+            }
+            const mine = owner3.Clone()
+            const conn = asking.Clone()
+            fibers.Start(fn() void capture($mine, $conn) { mine.Refresh(conn) })
+        }))
+    }
+
+    fn UseEmail(self, valueValue String) void {
+        const h = OwnerHashOf(valueValue)
+        if h == self.Hash() return
+        self.SetEmail(values.Down(cells.Strip(valueValue)) if h != "" else "")
+        self.SetHash(strings.Copy(h))
+        self.EmitChanged()
+    }
+
+    fn Refresh(self, conn appcore.BusLink) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = conn.Call(OwnerAccountsBus(), OwnerAccountsPath(), OwnerAccountsBus(), "ListAccounts", appcore.NoVariant(), "(aa{sv})", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            var chosen Option<String> = .Some("")
+            const list = reply.GetChildValue(0)
+            var i u64 = 0
+            while i < values.UlongOfI32(list.NChildren()) {
+                const dict = appcore.NewVariantDict(list.GetChildValue(values.IntOfU64(i)))
+                var provider Option<String> = .Some("")
+                var identity Option<String> = .Some("")
+                const held = dict.LookupValue("provider", "s")
+                if !held.IsNull() {
+                    provider = .Some(held.GetString())
+                }
+                discard (!held.IsNull())
+                const held2 = dict.LookupValue("identity", "s")
+                if !held2.IsNull() {
+                    identity = .Some(held2.GetString())
+                }
+                discard (!held2.IsNull())
+                if !strings.Contains(cells.OrEmpty(identity), "@") {
+                    i = values.AddU64(i, 1)
+                    continue
+                }
+                if cells.IsText(provider, "sinty") {
+                    chosen = cells.CopyOption(identity)
+                    break
+                }
+                if cells.IsText(chosen, "") {
+                    chosen = cells.CopyOption(identity)
+                }
+                i = values.AddU64(i, 1)
+            }
+            self.UseEmail(cells.OrEmpty(chosen))
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: no account: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn LoadContacts(self) void {
+        self.Contacts().Clear()
+        self.Scan(self.ContactsDir(), 0)
+    }
+
+    fn Scan(self, dir String, depth i32) void {
+        if depth > 3 return
+        const d = values.OpenFolder(dir) else { return }
+        var name Option<String> = .None
+        while true {
+            name = d.ReadName()
+            if !(!name.IsNone()) break
+            const path = values.JoinPath([strings.Copy(dir), cells.OrEmpty(name)])
+            if values.IsDirectory(path) {
+                self.Scan(path, depth + 1)
+                continue
+            }
+            if !strings.EndsWith(cells.OrEmpty(name), ".vcf") continue
+            self.ReadCard(path)
+        }
+    }
+
+    fn ReadCard(self, path String) void {
+        var data Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(path) else fault {
+                failure = .Some(fault)
+                break
+            }
+            data = .Some(got.Text())
+            if !true return
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.FileError") {
+                    const e = raised.Clone()
+                    return
+                } else {
+                }
+            }
+            None: {}
+        }
+        var display = ""
+        const emails = cells.Texts()
+        for raw in cells.Split(values.Replaced(values.Replaced(cells.OrEmpty(data), "\r\n ", ""), "\n ", ""), "\n", 0).Items() {
+            const line = cells.Strip(raw)
+            const colon = cells.IndexOfChar(line, 58, 0)
+            if colon <= 0 continue
+            const key = values.Up(cells.Substring(line, 0, colon))
+            const valueValue = cells.Strip(cells.Substring(line, colon + 1, -1))
+            if key == "FN" {
+                display = values.Replaced(valueValue, "\\,", ",")
+            } else {
+                if key == "EMAIL" || strings.StartsWith(key, "EMAIL;") {
+                    emails.Add(strings.Copy(valueValue))
+                } else {
+                    if key == "END" && values.Up(valueValue) == "VCARD" {
+                        for e in emails.Items() {
+                            const h = OwnerHashOf(e)
+                            if h != "" {
+                                self.Contacts().Set(strings.Copy(h), strings.Copy(display) if display != "" else strings.Copy(e))
+                            }
+                        }
+                        display = ""
+                        emails.Clear()
+                    }
+                }
+            }
+        }
+    }
+
+    fn ContactName(self, h String) Option<String> {
+        return self.Contacts().Get(h)
+    }
+
+    fn IsContact(self, h String) bool {
+        return h != "" && self.Contacts().Has(h)
+    }
+}
+
+fn NoOwner() Owner { Owner { cell = cells.NullCell<ownerData>() } }
+
+fn ownerFields() ownerData {
+
+    ownerData {
+        contacts = cells.TextTable()
+        monitor = platform.NoFileMonitor()
+        reload = 0
+        watch = 0
+        contactsDir = ""
+        email = ""
+        hash = ""
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshOwner() Owner {
+
+    Owner { cell = cells.NewCell(ownerFields()) }
+}
+
+fn NewOwner(contactsDir String) Owner {
+    const made = freshOwner()
+    made.SetContactsDir(strings.Copy(contactsDir))
+    made
+}
+
+fn OwnerAccountsBus() String { "dev.sinty.Accounts" }
+
+fn OwnerAccountsPath() String { "/dev/sinty/Accounts" }
+
+fn OwnerDefaultContactsDir() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity", "contacts"])
+}
+
+fn OwnerHashOf(email String) String {
+    const e = values.Down(cells.Strip(email))
+    if e == "" || !strings.Contains(e, "@") return ""
+    return cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha256, "sinty-owner:" + e), 0, 32)
+}
+
+fn OwnerValidHash(h String) bool {
+    if cells.Length(h) != 32 return false
+    for i in range(0, cells.Length(h), 1) {
+        if !values.IsHexDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(h, i)))) return false
+    }
+    return true
+}

@@ -1,0 +1,769 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.values
+import std.text as strings
+
+fn servicePath() String { "/dev/sinty/Nearby" }
+
+fn serviceInterface() String { "dev.sinty.Nearby1" }
+
+fn collabPath() String { "/dev/sinty/Nearby/Collab" }
+
+fn collabInterface() String { "dev.sinty.Collab1" }
+
+fn results(parts [appcore.Variant]) appcore.Variant { appcore.VariantTuple(appcore.VariantsOf(parts)) }
+
+/// Turns the named values of a thing into the dictionary the bus carries.
+fn rowVariant(row cells.Map<String, appcore.Variant>) appcore.Variant {
+    const dictionary = appcore.NewVariantBuilder("a{sv}")
+    for name in row.Keys().Items() {
+        const value = row.Get(name) else { continue }
+        dictionary.AddEntry(appcore.VariantString(name), appcore.VariantVariant(value))
+    }
+    dictionary.End()
+}
+
+fn rowsVariant(rows cells.List<cells.Map<String, appcore.Variant>>) appcore.Variant {
+    const list = appcore.NewVariantBuilder("aa{sv}")
+    for row in rows.Items() { list.AddValue(rowVariant(row)) }
+    list.End()
+}
+
+/// Returns the name a fault has on the bus.
+fn errorName(code String) String {
+    const prefix = "Singularity.Nearby."
+    const bare = cells.Substring(code, cells.Length(prefix), -1) if strings.StartsWith(code, prefix) else ""
+    const parts = cells.Split(bare, ".", 0)
+    if parts.Size() != 2 { return "org.freedesktop.DBus.Error.Failed" }
+    var domain = ""
+    if parts.At(0) == "NearbyError" { domain = "dev.sinty.Nearby1.Error." }
+    if parts.At(0) == "CollabError" { domain = "dev.sinty.Collab1.Error." }
+    if parts.At(0) == "ObexError" { domain = "org.bluez.obex.Error." }
+    if domain == "" { return "org.freedesktop.DBus.Error.Failed" }
+    for word in cells.Split(parts.At(1), "_", 0).Items() {
+        domain = domain + cells.Substring(word, 0, 1) + values.AsciiDown(cells.Substring(word, 1, -1))
+    }
+    domain
+}
+
+/// Answers the calls of the interface of properties.
+fn answerProperty(call sinty.Invocation, given appcore.Variant, all appcore.Variant, write fn(String, appcore.Variant) bool) void {
+    if call.Method == "GetAll" {
+        call.ReturnPropertiesAll(appcore.SintyVariant(all))
+        return
+    }
+    const name = given.GetChildValue(1).GetString()
+    const found = all.LookupValue(name, "")
+    if found.IsNull() {
+        call.FailNoSuchProperty(name)
+        return
+    }
+    if call.Method == "Get" {
+        call.Return(appcore.SintyVariant(results([appcore.VariantVariant(found)])))
+        return
+    }
+    const wanted = given.GetChildValue(2).GetVariant()
+    if !wanted.IsOfType(found.GetTypeString()) {
+        call.Fail("org.freedesktop.DBus.Error.InvalidArgs", "Type of property “" + name + "” is incorrect")
+        return
+    }
+    if write(name, wanted) { call.ReturnEmpty() } else { call.FailPropertyNotWritable(name) }
+}
+
+fn serviceXml() String {
+    const members = cells.NewWriter()
+    members.Append("<signal name='DevicesChanged'></signal>")
+    members.Append("<signal name='DeviceChanged'><arg type='s' name='id'/></signal>")
+    members.Append("<signal name='PairRequested'><arg type='s' name='id'/><arg type='s' name='name'/><arg type='s' name='code'/></signal>")
+    members.Append("<signal name='ClipboardReceived'><arg type='s' name='text'/><arg type='s' name='device_id'/></signal>")
+    members.Append("<signal name='TransferRequested'><arg type='s' name='batch_id'/><arg type='s' name='device_id'/><arg type='s' name='summary'/><arg type='x' name='size'/></signal>")
+    members.Append("<signal name='TransferProgress'><arg type='s' name='transfer_id'/><arg type='x' name='done'/><arg type='x' name='total'/></signal>")
+    members.Append("<signal name='TransferFinished'><arg type='s' name='transfer_id'/><arg type='b' name='ok'/><arg type='s' name='detail'/></signal>")
+    members.Append("<signal name='ConversationsChanged'><arg type='s' name='device_id'/></signal>")
+    members.Append("<signal name='MediaChanged'><arg type='s' name='device_id'/></signal>")
+    members.Append("<signal name='NotificationsChanged'><arg type='s' name='device_id'/></signal>")
+    members.Append("<signal name='AppArrived'><arg type='s' name='device_id'/><arg type='s' name='app_id'/></signal>")
+    members.Append("<signal name='TransferStarted'><arg type='s' name='transfer_id'/><arg type='s' name='device_id'/><arg type='s' name='name'/><arg type='x' name='size'/><arg type='b' name='incoming'/></signal>")
+    members.Append("<signal name='ReceivedFilesChanged'></signal>")
+    members.Append("<signal name='EdgePushed'><arg type='s' name='output'/><arg type='s' name='side'/><arg type='d' name='position'/><arg type='d' name='length'/></signal>")
+    members.Append("<signal name='EdgePressing'><arg type='s' name='device_id'/><arg type='s' name='name'/><arg type='s' name='output'/><arg type='s' name='side'/><arg type='d' name='position'/><arg type='d' name='progress'/></signal>")
+    members.Append("<signal name='AppDragged'><arg type='s' name='device_id'/><arg type='s' name='app_id'/><arg type='s' name='state'/><arg type='s' name='mode'/><arg type='s' name='output'/><arg type='s' name='side'/><arg type='d' name='position'/></signal>")
+    members.Append("<signal name='RelayChanged'></signal>")
+    members.Append("<method name='SetVisibility'><arg type='s' name='mode' direction='in'/></method>")
+    members.Append("<method name='Scan'></method>")
+    members.Append("<method name='ListDevices'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='GetDevice'><arg type='s' name='id' direction='in'/><arg type='a{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='Refresh'></method>")
+    members.Append("<method name='ConnectAddress'><arg type='s' name='address' direction='in'/></method>")
+    members.Append("<method name='RequestPair'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='AcceptPair'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='RejectPair'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='Unpair'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='Ping'><arg type='s' name='id' direction='in'/><arg type='s' name='message' direction='in'/></method>")
+    members.Append("<method name='ShowDesktopOn'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='ShowDesktopOf'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='PlaceInput'><arg type='s' name='id' direction='in'/><arg type='s' name='output' direction='in'/><arg type='s' name='side' direction='in'/><arg type='i' name='start' direction='in'/><arg type='i' name='end' direction='in'/></method>")
+    members.Append("<method name='RemoveInput'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='CanMoveApp'><arg type='s' name='app_id' direction='in'/><arg type='b' name='result' direction='out'/></method>")
+    members.Append("<method name='MoveApp'><arg type='s' name='id' direction='in'/><arg type='s' name='app_id' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='StopDesktopOf'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='Ring'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='ShareUrl'><arg type='s' name='id' direction='in'/><arg type='s' name='url' direction='in'/></method>")
+    members.Append("<method name='ShareText'><arg type='s' name='id' direction='in'/><arg type='s' name='text' direction='in'/></method>")
+    members.Append("<method name='ShareFiles'><arg type='s' name='id' direction='in'/><arg type='as' name='uris' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='SendClipboard'><arg type='s' name='text' direction='in'/></method>")
+    members.Append("<method name='SetActive'><arg type='b' name='active' direction='in'/></method>")
+    members.Append("<method name='SetPluginEnabled'><arg type='s' name='id' direction='in'/><arg type='s' name='plugin' direction='in'/><arg type='b' name='enabled' direction='in'/></method>")
+    members.Append("<method name='SetAlwaysAllowFiles'><arg type='s' name='id' direction='in'/><arg type='b' name='allow' direction='in'/></method>")
+    members.Append("<method name='AcceptTransfer'><arg type='s' name='batch_id' direction='in'/><arg type='b' name='always' direction='in'/></method>")
+    members.Append("<method name='RejectTransfer'><arg type='s' name='batch_id' direction='in'/></method>")
+    members.Append("<method name='RequestConversations'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='RequestConversation'><arg type='s' name='id' direction='in'/><arg type='x' name='thread' direction='in'/></method>")
+    members.Append("<method name='GetConversations'><arg type='s' name='id' direction='in'/><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='GetMessages'><arg type='s' name='id' direction='in'/><arg type='x' name='thread' direction='in'/><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='SendSms'><arg type='s' name='id' direction='in'/><arg type='s' name='address' direction='in'/><arg type='s' name='body' direction='in'/></method>")
+    members.Append("<method name='GetPlayers'><arg type='s' name='id' direction='in'/><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='MediaAction'><arg type='s' name='id' direction='in'/><arg type='s' name='player' direction='in'/><arg type='s' name='action' direction='in'/></method>")
+    members.Append("<method name='ListCommands'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='AddCommand'><arg type='s' name='name' direction='in'/><arg type='s' name='command' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='RemoveCommand'><arg type='s' name='key' direction='in'/></method>")
+    members.Append("<method name='ListBluetoothDevices'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='BluetoothSendFiles'><arg type='s' name='address' direction='in'/><arg type='as' name='uris' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='GetTransfers'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='GetNotifications'><arg type='s' name='id' direction='in'/><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='DismissNotification'><arg type='s' name='id' direction='in'/><arg type='s' name='key' direction='in'/></method>")
+    members.Append("<method name='ReplyNotification'><arg type='s' name='id' direction='in'/><arg type='s' name='key' direction='in'/><arg type='s' name='message' direction='in'/></method>")
+    members.Append("<method name='ActivateNotificationAction'><arg type='s' name='id' direction='in'/><arg type='s' name='key' direction='in'/><arg type='s' name='action' direction='in'/></method>")
+    members.Append("<method name='GetReceivedFiles'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='ForgetReceivedFile'><arg type='s' name='path' direction='in'/></method>")
+    members.Append("<method name='ClearReceivedFiles'></method>")
+    members.Append("<property name='Id' type='s' access='read'/>")
+    members.Append("<property name='Name' type='s' access='readwrite'/>")
+    members.Append("<property name='Discoverable' type='b' access='readwrite'/>")
+    members.Append("<property name='VisibilityMode' type='s' access='read'/>")
+    members.Append("<property name='VisibleUntil' type='x' access='read'/>")
+    members.Append("<property name='SignedIn' type='b' access='read'/>")
+    members.Append("<property name='AccountClipboard' type='b' access='readwrite'/>")
+    members.Append("<property name='ClipboardMinutes' type='i' access='readwrite'/>")
+    members.Append("<property name='ClipboardSynced' type='b' access='read'/>")
+    members.Append("<property name='ReceiveFolder' type='s' access='readwrite'/>")
+    members.Append("<property name='DefaultRelay' type='s' access='read'/>")
+    members.Append("<property name='RelaySetting' type='s' access='readwrite'/>")
+    members.Append("<property name='RelayAddress' type='s' access='read'/>")
+    members.Append("<property name='BluetoothAvailable' type='b' access='read'/>")
+    members.Append("<property name='Port' type='i' access='read'/>")
+    members.Append("<property name='RunCommandsAllowed' type='b' access='read'/>")
+    "<node><interface name='dev.sinty.Nearby1'>" + members.Text() + "</interface></node>"
+}
+
+/// Sends every signal of the object to the bus.
+fn followService(target Service, link appcore.BusLink) void {
+    const link0 = link.Clone()
+    discard target.OnDevicesChanged(fn() void capture($link0) {
+        link0.Emit(servicePath(), serviceInterface(), "DevicesChanged", results([]))
+    })
+    const link1 = link.Clone()
+    discard target.OnDeviceChanged(fn(v0 String) void capture($link1) {
+        link1.Emit(servicePath(), serviceInterface(), "DeviceChanged", results([appcore.VariantString(v0)]))
+    })
+    const link2 = link.Clone()
+    discard target.OnPairRequested(fn(v0 String, v1 String, v2 String) void capture($link2) {
+        link2.Emit(servicePath(), serviceInterface(), "PairRequested", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2)]))
+    })
+    const link3 = link.Clone()
+    discard target.OnClipboardReceived(fn(v0 String, v1 String) void capture($link3) {
+        link3.Emit(servicePath(), serviceInterface(), "ClipboardReceived", results([appcore.VariantString(v0), appcore.VariantString(v1)]))
+    })
+    const link4 = link.Clone()
+    discard target.OnTransferRequested(fn(v0 String, v1 String, v2 String, v3 i64) void capture($link4) {
+        link4.Emit(servicePath(), serviceInterface(), "TransferRequested", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2), appcore.VariantInt64(v3)]))
+    })
+    const link5 = link.Clone()
+    discard target.OnTransferProgress(fn(v0 String, v1 i64, v2 i64) void capture($link5) {
+        link5.Emit(servicePath(), serviceInterface(), "TransferProgress", results([appcore.VariantString(v0), appcore.VariantInt64(v1), appcore.VariantInt64(v2)]))
+    })
+    const link6 = link.Clone()
+    discard target.OnTransferFinished(fn(v0 String, v1 bool, v2 String) void capture($link6) {
+        link6.Emit(servicePath(), serviceInterface(), "TransferFinished", results([appcore.VariantString(v0), appcore.VariantBoolean(v1), appcore.VariantString(v2)]))
+    })
+    const link7 = link.Clone()
+    discard target.OnConversationsChanged(fn(v0 String) void capture($link7) {
+        link7.Emit(servicePath(), serviceInterface(), "ConversationsChanged", results([appcore.VariantString(v0)]))
+    })
+    const link8 = link.Clone()
+    discard target.OnMediaChanged(fn(v0 String) void capture($link8) {
+        link8.Emit(servicePath(), serviceInterface(), "MediaChanged", results([appcore.VariantString(v0)]))
+    })
+    const link9 = link.Clone()
+    discard target.OnNotificationsChanged(fn(v0 String) void capture($link9) {
+        link9.Emit(servicePath(), serviceInterface(), "NotificationsChanged", results([appcore.VariantString(v0)]))
+    })
+    const link10 = link.Clone()
+    discard target.OnAppArrived(fn(v0 String, v1 String) void capture($link10) {
+        link10.Emit(servicePath(), serviceInterface(), "AppArrived", results([appcore.VariantString(v0), appcore.VariantString(v1)]))
+    })
+    const link11 = link.Clone()
+    discard target.OnTransferStarted(fn(v0 String, v1 String, v2 String, v3 i64, v4 bool) void capture($link11) {
+        link11.Emit(servicePath(), serviceInterface(), "TransferStarted", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2), appcore.VariantInt64(v3), appcore.VariantBoolean(v4)]))
+    })
+    const link12 = link.Clone()
+    discard target.OnReceivedFilesChanged(fn() void capture($link12) {
+        link12.Emit(servicePath(), serviceInterface(), "ReceivedFilesChanged", results([]))
+    })
+    const link13 = link.Clone()
+    discard target.OnEdgePushed(fn(v0 String, v1 String, v2 f64, v3 f64) void capture($link13) {
+        link13.Emit(servicePath(), serviceInterface(), "EdgePushed", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantDouble(v2), appcore.VariantDouble(v3)]))
+    })
+    const link14 = link.Clone()
+    discard target.OnEdgePressing(fn(v0 String, v1 String, v2 String, v3 String, v4 f64, v5 f64) void capture($link14) {
+        link14.Emit(servicePath(), serviceInterface(), "EdgePressing", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2), appcore.VariantString(v3), appcore.VariantDouble(v4), appcore.VariantDouble(v5)]))
+    })
+    const link15 = link.Clone()
+    discard target.OnAppDragged(fn(v0 String, v1 String, v2 String, v3 String, v4 String, v5 String, v6 f64) void capture($link15) {
+        link15.Emit(servicePath(), serviceInterface(), "AppDragged", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2), appcore.VariantString(v3), appcore.VariantString(v4), appcore.VariantString(v5), appcore.VariantDouble(v6)]))
+    })
+    const link16 = link.Clone()
+    discard target.OnRelayChanged(fn() void capture($link16) {
+        link16.Emit(servicePath(), serviceInterface(), "RelayChanged", results([]))
+    })
+}
+
+fn readService(target Service, name String) appcore.Variant {
+    if name == "Id" { return appcore.VariantString(target.IdValue()) }
+    if name == "Name" { return appcore.VariantString(target.Name()) }
+    if name == "Discoverable" { return appcore.VariantBoolean(target.Discoverable()) }
+    if name == "VisibilityMode" { return appcore.VariantString(target.VisibilityMode()) }
+    if name == "VisibleUntil" { return appcore.VariantInt64(target.VisibleUntil()) }
+    if name == "SignedIn" { return appcore.VariantBoolean(target.SignedIn()) }
+    if name == "AccountClipboard" { return appcore.VariantBoolean(target.AccountClipboard()) }
+    if name == "ClipboardMinutes" { return appcore.VariantInt32(target.ClipboardMinutes()) }
+    if name == "ClipboardSynced" { return appcore.VariantBoolean(target.ClipboardSynced()) }
+    if name == "ReceiveFolder" { return appcore.VariantString(target.ReceiveFolder()) }
+    if name == "DefaultRelay" { return appcore.VariantString(target.DefaultRelay()) }
+    if name == "RelaySetting" { return appcore.VariantString(target.RelaySetting()) }
+    if name == "RelayAddress" { return appcore.VariantString(target.RelayAddress()) }
+    if name == "BluetoothAvailable" { return appcore.VariantBoolean(target.BluetoothAvailable()) }
+    if name == "Port" { return appcore.VariantInt32(target.Port()) }
+    if name == "RunCommandsAllowed" { return appcore.VariantBoolean(target.RunCommandsAllowed()) }
+    appcore.NoVariant()
+}
+
+fn writeService(target Service, name String, value appcore.Variant) bool {
+    if name == "Name" {
+        target.SetName(value.GetString())
+        return true
+    }
+    if name == "Discoverable" {
+        target.SetDiscoverable(value.GetBoolean())
+        return true
+    }
+    if name == "AccountClipboard" {
+        target.SetAccountClipboard(value.GetBoolean())
+        return true
+    }
+    if name == "ClipboardMinutes" {
+        target.SetClipboardMinutes(value.GetInt32())
+        return true
+    }
+    if name == "ReceiveFolder" {
+        target.SetReceiveFolder(value.GetString())
+        return true
+    }
+    if name == "RelaySetting" {
+        target.SetRelaySetting(value.GetString())
+        return true
+    }
+    false
+}
+
+fn propertiesOfService(target Service) appcore.Variant {
+    const all = appcore.NewVariantDict(appcore.NoVariant())
+    for name in cells.TextsOf(["Id", "Name", "Discoverable", "VisibilityMode", "VisibleUntil", "SignedIn", "AccountClipboard", "ClipboardMinutes", "ClipboardSynced", "ReceiveFolder", "DefaultRelay", "RelaySetting", "RelayAddress", "BluetoothAvailable", "Port", "RunCommandsAllowed"]).Items() { all.InsertValue(name, readService(target, name)) }
+    all.End()
+}
+
+/// Runs a method; the answer is missing when there is no such method.
+fn callService(target Service, method String, given appcore.Variant, sender String) Result<appcore.Variant, values.Fault> {
+    if method == "SetVisibility" {
+        const done = target.ApplyVisibility(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Scan" {
+        const done = target.Scan() else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ListDevices" {
+        const done = target.ListDevices() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "GetDevice" {
+        const done = target.GetDevice(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([rowVariant(done)]))
+    }
+    if method == "Refresh" {
+        const done = target.Refresh() else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ConnectAddress" {
+        const done = target.ConnectAddress(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RequestPair" {
+        const done = target.RequestPair(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "AcceptPair" {
+        const done = target.AcceptPair(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RejectPair" {
+        const done = target.RejectPair(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Unpair" {
+        const done = target.Unpair(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Ping" {
+        const done = target.Ping(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ShowDesktopOn" {
+        const done = target.ShowDesktopOn(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ShowDesktopOf" {
+        const done = target.ShowDesktopOf(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "PlaceInput" {
+        const done = target.PlaceInput(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString(), given.GetChildValue(3).GetInt32(), given.GetChildValue(4).GetInt32()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RemoveInput" {
+        const done = target.RemoveInput(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "CanMoveApp" {
+        const done = target.CanMoveApp(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantBoolean(done)]))
+    }
+    if method == "MoveApp" {
+        const done = target.MoveApp(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "StopDesktopOf" {
+        const done = target.StopDesktopOf(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Ring" {
+        const done = target.Ring(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ShareUrl" {
+        const done = target.ShareUrl(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ShareText" {
+        const done = target.ShareText(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ShareFiles" {
+        const done = target.ShareFiles(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetStrv()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "SendClipboard" {
+        const done = target.SendClipboard(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "SetActive" {
+        const done = target.SetActive(given.GetChildValue(0).GetBoolean()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "SetPluginEnabled" {
+        const done = target.SetPluginEnabled(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetBoolean()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "SetAlwaysAllowFiles" {
+        const done = target.SetAlwaysAllowFiles(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetBoolean()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "AcceptTransfer" {
+        const done = target.AcceptTransfer(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetBoolean()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RejectTransfer" {
+        const done = target.RejectTransfer(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RequestConversations" {
+        const done = target.RequestConversations(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RequestConversation" {
+        const done = target.RequestConversation(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetInt64()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "GetConversations" {
+        const done = target.GetConversations(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "GetMessages" {
+        const done = target.GetMessages(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetInt64()) else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "SendSms" {
+        const done = target.SendSms(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "GetPlayers" {
+        const done = target.GetPlayers(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "MediaAction" {
+        const done = target.MediaAction(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ListCommands" {
+        const done = target.ListCommands() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "AddCommand" {
+        const done = target.AddCommand(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "RemoveCommand" {
+        const done = target.RemoveCommand(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ListBluetoothDevices" {
+        const done = target.ListBluetoothDevices() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "BluetoothSendFiles" {
+        const done = target.BluetoothSendFiles(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetStrv()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "GetTransfers" {
+        const done = target.GetTransfers() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "GetNotifications" {
+        const done = target.GetNotifications(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "DismissNotification" {
+        const done = target.DismissNotification(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ReplyNotification" {
+        const done = target.ReplyNotification(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ActivateNotificationAction" {
+        const done = target.ActivateNotificationAction(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "GetReceivedFiles" {
+        const done = target.GetReceivedFiles() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "ForgetReceivedFile" {
+        const done = target.ForgetReceivedFile(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ClearReceivedFiles" {
+        const done = target.ClearReceivedFiles() else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    .Ok(appcore.NoVariant())
+}
+
+/// Puts the object on the bus.
+fn ExportService(target Service, link appcore.BusLink) Result<own sinty.Export, String> {
+    followService(target, link)
+    const served = target.Clone()
+    link.Bus().Export(servicePath(), serviceXml(), serviceInterface(), fn(call sinty.Invocation, parameters sinty.Variant) void capture($served) {
+        const given = appcore.VariantFromSinty(parameters)
+        if call.Interface == "org.freedesktop.DBus.Properties" {
+            answerProperty(call, given, propertiesOfService(served), fn(name String, value appcore.Variant) bool capture(served) { writeService(served, name, value) })
+            return
+        }
+        const asking = call.Share()
+        const target = served.Clone()
+        fibers.Start(fn() void capture($asking, $target, $given) {
+            const answered = callService(target, asking.Method, given, asking.Sender) else fault {
+                asking.Fail(errorName(fault.Code), fault.Message)
+                return
+            }
+            if answered.IsNull() { asking.FailUnknownMethod() } else { asking.Return(appcore.SintyVariant(answered)) }
+        })
+    })
+}
+fn collabXml() String {
+    const members = cells.NewWriter()
+    members.Append("<signal name='PeopleChanged'></signal>")
+    members.Append("<signal name='SessionsChanged'></signal>")
+    members.Append("<signal name='Received'><arg type='s' name='session'/><arg type='s' name='author'/><arg type='s' name='data'/></signal>")
+    members.Append("<signal name='Joined'><arg type='s' name='session'/><arg type='s' name='person'/><arg type='s' name='name'/></signal>")
+    members.Append("<signal name='Left'><arg type='s' name='session'/><arg type='s' name='person'/><arg type='s' name='name'/></signal>")
+    members.Append("<signal name='Ended'><arg type='s' name='session'/></signal>")
+    members.Append("<signal name='Answered'><arg type='s' name='session'/><arg type='s' name='name'/><arg type='b' name='accepted'/></signal>")
+    members.Append("<signal name='Offered'><arg type='s' name='offer'/><arg type='s' name='name'/><arg type='s' name='kind'/><arg type='s' name='title'/><arg type='b' name='invite'/></signal>")
+    members.Append("<signal name='OfferClosed'><arg type='s' name='offer'/></signal>")
+    members.Append("<signal name='LinksChanged'></signal>")
+    members.Append("<method name='ListPeople'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='ListProviders'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='Send'><arg type='s' name='person' direction='in'/><arg type='s' name='kind' direction='in'/><arg type='s' name='title' direction='in'/><arg type='s' name='payload' direction='in'/><arg type='s' name='text' direction='in'/></method>")
+    members.Append("<method name='Share'><arg type='s' name='person' direction='in'/><arg type='s' name='kind' direction='in'/><arg type='s' name='title' direction='in'/><arg type='s' name='snapshot' direction='in'/><arg type='s' name='role' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='Invite'><arg type='s' name='session' direction='in'/><arg type='s' name='person' direction='in'/></method>")
+    members.Append("<method name='UpdateSnapshot'><arg type='s' name='session' direction='in'/><arg type='s' name='snapshot' direction='in'/></method>")
+    members.Append("<method name='Post'><arg type='s' name='session' direction='in'/><arg type='s' name='data' direction='in'/></method>")
+    members.Append("<method name='Whisper'><arg type='s' name='session' direction='in'/><arg type='s' name='data' direction='in'/></method>")
+    members.Append("<method name='Leave'><arg type='s' name='session' direction='in'/></method>")
+    members.Append("<method name='CreateLink'><arg type='s' name='session' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='JoinLink'><arg type='s' name='link' direction='in'/></method>")
+    members.Append("<method name='OpenLink'><arg type='s' name='link' direction='in'/></method>")
+    members.Append("<method name='ListLinks'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='RemoveLink'><arg type='s' name='id' direction='in'/></method>")
+    members.Append("<method name='RemovePerson'><arg type='s' name='session' direction='in'/><arg type='s' name='person' direction='in'/></method>")
+    members.Append("<method name='ListSessions'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='History'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='Replay'><arg type='s' name='session' direction='in'/><arg type='s' name='snapshot' direction='out'/><arg type='as' name='ops' direction='out'/></method>")
+    members.Append("<method name='GetSnapshot'><arg type='s' name='session' direction='in'/><arg type='s' name='result' direction='out'/></method>")
+    members.Append("<method name='ListOffers'><arg type='aa{sv}' name='result' direction='out'/></method>")
+    members.Append("<method name='Accept'><arg type='s' name='offer' direction='in'/></method>")
+    members.Append("<method name='Decline'><arg type='s' name='offer' direction='in'/></method>")
+    members.Append("<property name='Enabled' type='b' access='readwrite'/>")
+    "<node><interface name='dev.sinty.Collab1'>" + members.Text() + "</interface></node>"
+}
+
+/// Sends every signal of the object to the bus.
+fn followCollab(target Collab, link appcore.BusLink) void {
+    const link0 = link.Clone()
+    discard target.OnPeopleChanged(fn() void capture($link0) {
+        link0.Emit(collabPath(), collabInterface(), "PeopleChanged", results([]))
+    })
+    const link1 = link.Clone()
+    discard target.OnSessionsChanged(fn() void capture($link1) {
+        link1.Emit(collabPath(), collabInterface(), "SessionsChanged", results([]))
+    })
+    const link2 = link.Clone()
+    discard target.OnReceived(fn(v0 String, v1 String, v2 String) void capture($link2) {
+        link2.Emit(collabPath(), collabInterface(), "Received", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2)]))
+    })
+    const link3 = link.Clone()
+    discard target.OnJoined(fn(v0 String, v1 String, v2 String) void capture($link3) {
+        link3.Emit(collabPath(), collabInterface(), "Joined", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2)]))
+    })
+    const link4 = link.Clone()
+    discard target.OnLeft(fn(v0 String, v1 String, v2 String) void capture($link4) {
+        link4.Emit(collabPath(), collabInterface(), "Left", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2)]))
+    })
+    const link5 = link.Clone()
+    discard target.OnEnded(fn(v0 String) void capture($link5) {
+        link5.Emit(collabPath(), collabInterface(), "Ended", results([appcore.VariantString(v0)]))
+    })
+    const link6 = link.Clone()
+    discard target.OnAnswered(fn(v0 String, v1 String, v2 bool) void capture($link6) {
+        link6.Emit(collabPath(), collabInterface(), "Answered", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantBoolean(v2)]))
+    })
+    const link7 = link.Clone()
+    discard target.OnOffered(fn(v0 String, v1 String, v2 String, v3 String, v4 bool) void capture($link7) {
+        link7.Emit(collabPath(), collabInterface(), "Offered", results([appcore.VariantString(v0), appcore.VariantString(v1), appcore.VariantString(v2), appcore.VariantString(v3), appcore.VariantBoolean(v4)]))
+    })
+    const link8 = link.Clone()
+    discard target.OnOfferClosed(fn(v0 String) void capture($link8) {
+        link8.Emit(collabPath(), collabInterface(), "OfferClosed", results([appcore.VariantString(v0)]))
+    })
+    const link9 = link.Clone()
+    discard target.OnLinksChanged(fn() void capture($link9) {
+        link9.Emit(collabPath(), collabInterface(), "LinksChanged", results([]))
+    })
+}
+
+fn readCollab(target Collab, name String) appcore.Variant {
+    if name == "Enabled" { return appcore.VariantBoolean(target.Enabled()) }
+    appcore.NoVariant()
+}
+
+fn writeCollab(target Collab, name String, value appcore.Variant) bool {
+    if name == "Enabled" {
+        target.SetEnabled(value.GetBoolean())
+        return true
+    }
+    false
+}
+
+fn propertiesOfCollab(target Collab) appcore.Variant {
+    const all = appcore.NewVariantDict(appcore.NoVariant())
+    for name in cells.TextsOf(["Enabled"]).Items() { all.InsertValue(name, readCollab(target, name)) }
+    all.End()
+}
+
+/// Runs a method; the answer is missing when there is no such method.
+fn callCollab(target Collab, method String, given appcore.Variant, sender String) Result<appcore.Variant, values.Fault> {
+    if method == "ListPeople" {
+        const done = target.ListPeople() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "ListProviders" {
+        const done = target.ListProviders() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "Send" {
+        const done = target.Send(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString(), given.GetChildValue(3).GetString(), given.GetChildValue(4).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Share" {
+        const done = target.Share(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString(), given.GetChildValue(2).GetString(), given.GetChildValue(3).GetString(), given.GetChildValue(4).GetString(), sender) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "Invite" {
+        const done = target.Invite(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "UpdateSnapshot" {
+        const done = target.UpdateSnapshot(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Post" {
+        const done = target.Post(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Whisper" {
+        const done = target.Whisper(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Leave" {
+        const done = target.Leave(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "CreateLink" {
+        const done = target.CreateLink(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "JoinLink" {
+        const done = target.JoinLink(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "OpenLink" {
+        const done = target.OpenLink(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ListLinks" {
+        const done = target.ListLinks() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "RemoveLink" {
+        const done = target.RemoveLink(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "RemovePerson" {
+        const done = target.RemovePerson(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "ListSessions" {
+        const done = target.ListSessions() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "History" {
+        const done = target.History() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "Replay" {
+        var out0 String = ""
+        var out1 cells.List<String> = cells.Texts()
+        const done = target.Replay(given.GetChildValue(0).GetString(), &out0, &out1) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([appcore.VariantString(out0), appcore.VariantStrv(out1)]))
+    }
+    if method == "GetSnapshot" {
+        const done = target.GetSnapshot(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        return .Ok(results([appcore.VariantString(done)]))
+    }
+    if method == "ListOffers" {
+        const done = target.ListOffers() else fault { return .Err(fault) }
+        return .Ok(results([rowsVariant(done)]))
+    }
+    if method == "Accept" {
+        const done = target.Accept(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    if method == "Decline" {
+        const done = target.Decline(given.GetChildValue(0).GetString()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(results([]))
+    }
+    .Ok(appcore.NoVariant())
+}
+
+/// Puts the object on the bus.
+fn ExportCollab(target Collab, link appcore.BusLink) Result<own sinty.Export, String> {
+    followCollab(target, link)
+    const served = target.Clone()
+    link.Bus().Export(collabPath(), collabXml(), collabInterface(), fn(call sinty.Invocation, parameters sinty.Variant) void capture($served) {
+        const given = appcore.VariantFromSinty(parameters)
+        if call.Interface == "org.freedesktop.DBus.Properties" {
+            answerProperty(call, given, propertiesOfCollab(served), fn(name String, value appcore.Variant) bool capture(served) { writeCollab(served, name, value) })
+            return
+        }
+        const asking = call.Share()
+        const target = served.Clone()
+        fibers.Start(fn() void capture($asking, $target, $given) {
+            const answered = callCollab(target, asking.Method, given, asking.Sender) else fault {
+                asking.Fail(errorName(fault.Code), fault.Message)
+                return
+            }
+            if answered.IsNull() { asking.FailUnknownMethod() } else { asking.Return(appcore.SintyVariant(answered)) }
+        })
+    })
+}

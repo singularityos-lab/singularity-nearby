@@ -1,0 +1,937 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct internetTransportAdmitted {
+    person String
+    session String
+}
+
+struct netPeerData {
+    id String
+    code String
+    relay String
+    hosting bool
+    session String
+    title String
+    name String
+    pin String
+    created i64
+    seen i64
+    client RelayClient
+    channel NetChannel
+}
+
+struct NetPeer implements cells.Handle<NetPeer> {
+    cell cells.Cell<netPeerData>
+
+    fn Clone(self) NetPeer { NetPeer { cell = self.cell.Clone() } }
+
+    fn Same(self, other NetPeer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Code(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.code) }) }
+
+    fn SetCode(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.code = strings.Copy(value) }) }
+
+    fn Relay(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.relay) }) }
+
+    fn SetRelay(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.relay = strings.Copy(value) }) }
+
+    fn Hosting(self) bool { cells.Read(self.cell, fn(data netPeerData) bool { data.hosting }) }
+
+    fn SetHosting(self, value bool) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.hosting = value }) }
+
+    fn Session(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.session) }) }
+
+    fn SetSession(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.session = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Pin(self) String { cells.Read(self.cell, fn(data netPeerData) String { strings.Copy(data.pin) }) }
+
+    fn SetPin(self, value String) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.pin = strings.Copy(value) }) }
+
+    fn Created(self) i64 { cells.Read(self.cell, fn(data netPeerData) i64 { data.created }) }
+
+    fn SetCreated(self, value i64) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.created = value }) }
+
+    fn Seen(self) i64 { cells.Read(self.cell, fn(data netPeerData) i64 { data.seen }) }
+
+    fn SetSeen(self, value i64) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.seen = value }) }
+
+    fn Client(self) RelayClient { cells.Read(self.cell, fn(data netPeerData) RelayClient { data.client.Clone() }) }
+
+    fn SetClient(self, value RelayClient) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.client = value.Clone() }) }
+
+    fn Channel(self) NetChannel { cells.Read(self.cell, fn(data netPeerData) NetChannel { data.channel.Clone() }) }
+
+    fn SetChannel(self, value NetChannel) void { self.cell.Edit(fn(&data netPeerData) void capture(value) { data.channel = value.Clone() }) }
+
+    fn Open(self) bool {
+        return !self.Channel().IsNull() && self.Channel().Open() && self.Pin() != ""
+    }
+
+    fn ToJson(self) jsondoc.Object {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("id", self.IdValue())
+        o.SetStringMember("code", self.Code())
+        o.SetStringMember("relay", self.Relay())
+        o.SetBooleanMember("hosting", self.Hosting())
+        o.SetStringMember("session", self.Session())
+        o.SetStringMember("title", self.Title())
+        o.SetStringMember("name", self.Name())
+        o.SetStringMember("pin", self.Pin())
+        o.SetIntMember("created", self.Created())
+        o.SetIntMember("seen", self.Seen())
+        return o
+    }
+}
+
+fn NoNetPeer() NetPeer { NetPeer { cell = cells.NullCell<netPeerData>() } }
+
+fn netPeerFields() netPeerData {
+
+    netPeerData {
+        id = ""
+        code = ""
+        relay = ""
+        hosting = false
+        session = ""
+        title = ""
+        name = ""
+        pin = ""
+        created = 0
+        seen = 0
+        client = NoRelayClient()
+        channel = NoNetChannel()
+    }
+}
+
+fn freshNetPeer() NetPeer {
+
+    NetPeer { cell = cells.NewCell(netPeerFields()) }
+}
+
+fn NewNetPeer() NetPeer {
+    const made = freshNetPeer()
+    made
+}
+
+fn NetPeerFromJson(o jsondoc.Object) NetPeer {
+    const p = NewNetPeer()
+    p.SetIdValue(o.GetStringMemberWithDefault("id", ""))
+    p.SetCode(o.GetStringMemberWithDefault("code", ""))
+    p.SetRelay(o.GetStringMemberWithDefault("relay", ""))
+    p.SetHosting(o.GetBooleanMemberWithDefault("hosting", false))
+    p.SetSession(o.GetStringMemberWithDefault("session", ""))
+    p.SetTitle(o.GetStringMemberWithDefault("title", ""))
+    p.SetName(o.GetStringMemberWithDefault("name", ""))
+    p.SetPin(o.GetStringMemberWithDefault("pin", ""))
+    p.SetCreated(o.GetIntMemberWithDefault("created", 0))
+    p.SetSeen(o.GetIntMemberWithDefault("seen", 0))
+    if p.IdValue() == "" || p.Code() == "" || !RelayClientValidUrl(p.Relay()) return NoNetPeer()
+    return p
+}
+
+struct netChannelData {
+    reader streams.InputStream
+    outgoing cells.List<String>
+    writing bool
+    closing bool
+    cancel streams.Cancellable
+    tls streams.IOStream
+    open bool
+    lineEvent cells.Signal<String>
+    closedEvent cells.Signal<bool>
+}
+
+struct NetChannel implements cells.Handle<NetChannel> {
+    cell cells.Cell<netChannelData>
+
+    fn Clone(self) NetChannel { NetChannel { cell = self.cell.Clone() } }
+
+    fn Same(self, other NetChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Reader(self) streams.InputStream { cells.Read(self.cell, fn(data netChannelData) streams.InputStream { data.reader.Clone() }) }
+
+    fn SetReader(self, value streams.InputStream) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.reader = value.Clone() }) }
+
+    fn Outgoing(self) cells.List<String> { cells.Read(self.cell, fn(data netChannelData) cells.List<String> { data.outgoing.Clone() }) }
+
+    fn SetOutgoing(self, value cells.List<String>) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.outgoing = value.Clone() }) }
+
+    fn Writing(self) bool { cells.Read(self.cell, fn(data netChannelData) bool { data.writing }) }
+
+    fn SetWriting(self, value bool) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.writing = value }) }
+
+    fn Closing(self) bool { cells.Read(self.cell, fn(data netChannelData) bool { data.closing }) }
+
+    fn SetClosing(self, value bool) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.closing = value }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data netChannelData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn Tls(self) streams.IOStream { cells.Read(self.cell, fn(data netChannelData) streams.IOStream { data.tls.Clone() }) }
+
+    fn SetTls(self, value streams.IOStream) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.tls = value.Clone() }) }
+
+    fn Open(self) bool { cells.Read(self.cell, fn(data netChannelData) bool { data.open }) }
+
+    fn SetOpen(self, value bool) void { self.cell.Edit(fn(&data netChannelData) void capture(value) { data.open = value }) }
+
+    fn OnLine(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data netChannelData) cells.Signal<String> { data.lineEvent.Clone() }).Connect($handler) }
+
+    fn EmitLine(self, text String) void { cells.Read(self.cell, fn(data netChannelData) cells.Signal<String> { data.lineEvent.Clone() }).Emit(text) }
+
+    fn ForgetLine(self, id u64) void { cells.Read(self.cell, fn(data netChannelData) cells.Signal<String> { data.lineEvent.Clone() }).Disconnect(id) }
+
+    fn OnClosed(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data netChannelData) cells.Signal<bool> { data.closedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitClosed(self) void { cells.Read(self.cell, fn(data netChannelData) cells.Signal<bool> { data.closedEvent.Clone() }).Emit(true) }
+
+    fn ForgetClosed(self, id u64) void { cells.Read(self.cell, fn(data netChannelData) cells.Signal<bool> { data.closedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data netChannelData) cells.Signal<String> { data.lineEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data netChannelData) cells.Signal<bool> { data.closedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ReadOne(self, seconds i32) Option<String> {
+        const timeoutValue = streams.NewCancellable()
+        const timeoutValue2 = timeoutValue.Clone()
+        const t = sit.AddTimeoutSeconds(0, values.UintOfI32(seconds), fn() bool capture($timeoutValue2) {
+            timeoutValue2.Cancel()
+            return false
+        })
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                var len u64 = 0
+                const got = self.Reader().ReadLine(timeoutValue) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const result = cells.CopyOption(got)
+                if !timeoutValue.IsCancelled() {
+                    discard sit.RemoveSource(t)
+                }
+                return result
+            }
+            match failure {
+                Some(e): {
+                    const result = .None
+                    if !timeoutValue.IsCancelled() {
+                        discard sit.RemoveSource(t)
+                    }
+                    return result
+                }
+                None: {}
+            }
+            break
+        }
+        if !timeoutValue.IsCancelled() {
+            discard sit.RemoveSource(t)
+        }
+        panic("not reached")
+    }
+
+    fn Start(self) void {
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            owner.ReadLoop()
+        })
+    }
+
+    fn ReadLoop(self) void {
+        while self.Open() {
+            var text Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                var len u64 = 0
+                const got = self.Reader().ReadLine(self.Cancel()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                text = cells.CopyOption(got)
+                if !text.IsNone() && len > values.UlongOfI32(NetChannelMaxLine()) {
+                    text = .None
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    text = .None
+                }
+                None: {}
+            }
+            if text.IsNone() {
+                self.Close()
+                return
+            }
+            self.EmitLine(cells.OrEmpty(text))
+        }
+    }
+
+    fn Send(self, text String) void {
+        if !self.Open() return
+        self.Outgoing().Add(text + "\n")
+        if !self.Writing() {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.WriteLoop()
+            })
+        }
+    }
+
+    fn WriteLoop(self) void {
+        self.SetWriting(true)
+        while self.Open() && !self.Outgoing().IsEmpty() {
+            const text = self.Outgoing().RemoveAt(0)
+            var failure Option<values.Fault> = .None
+            while true {
+                var written u64 = 0
+                var count i64 = 0
+                const got = self.Tls().Output().WriteAll(values.OctetsOfText(text), &count, self.Cancel()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                written = values.UlongOfI64(count)
+                break
+            }
+            match failure {
+                Some(e): {
+                    self.Close()
+                }
+                None: {}
+            }
+        }
+        self.SetWriting(false)
+        if self.Closing() {
+            self.Close()
+        }
+    }
+
+    fn Finish(self) void {
+        if !self.Open() return
+        self.SetClosing(true)
+        if !self.Writing() && self.Outgoing().IsEmpty() {
+            self.Close()
+        }
+    }
+
+    fn Close(self) void {
+        if !self.Open() return
+        self.SetOpen(false)
+        self.Cancel().Cancel()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            discard owner.Tls().Close(streams.NoCancellable())
+        })
+        self.EmitClosed()
+    }
+}
+
+fn NoNetChannel() NetChannel { NetChannel { cell = cells.NullCell<netChannelData>() } }
+
+fn netChannelFields() netChannelData {
+
+    netChannelData {
+        reader = streams.NoInputStream()
+        outgoing = cells.Texts()
+        writing = false
+        closing = false
+        cancel = streams.NewCancellable()
+        tls = streams.NoIOStream()
+        open = true
+        lineEvent = cells.NewSignal<String>()
+        closedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshNetChannel() NetChannel {
+
+    NetChannel { cell = cells.NewCell(netChannelFields()) }
+}
+
+fn NewNetChannel(tls streams.IOStream) NetChannel {
+    const made = freshNetChannel()
+    made.SetTls(tls.Clone())
+    made.SetReader(tls.Input().Clone())
+    made.Reader().SetNewlineType(streams.Newline.Lf)
+    made
+}
+
+fn NetChannelMaxLine() i32 { 64 * 1024 * 1024 }
+
+struct internetTransportData {
+    serviceValue weakService
+    statePath String
+    peers cells.Map<String, NetPeer>
+    admittedEvent cells.Signal<internetTransportAdmitted>
+    linksChangedEvent cells.Signal<bool>
+}
+
+struct InternetTransport implements cells.Handle<InternetTransport> {
+    base CollabTransport
+    cell cells.Cell<internetTransportData>
+
+    fn Clone(self) InternetTransport { InternetTransport { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other InternetTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Service(self) Service { cells.Read(self.cell, fn(data internetTransportData) Service { data.serviceValue.Get() }) }
+
+    fn SetService(self, value Service) void { self.cell.Edit(fn(&data internetTransportData) void capture(value) { data.serviceValue = value.Weak() }) }
+
+    fn StatePath(self) String { cells.Read(self.cell, fn(data internetTransportData) String { strings.Copy(data.statePath) }) }
+
+    fn SetStatePath(self, value String) void { self.cell.Edit(fn(&data internetTransportData) void capture(value) { data.statePath = strings.Copy(value) }) }
+
+    fn Peers(self) cells.Map<String, NetPeer> { cells.Read(self.cell, fn(data internetTransportData) cells.Map<String, NetPeer> { data.peers.Clone() }) }
+
+    fn SetPeers(self, value cells.Map<String, NetPeer>) void { self.cell.Edit(fn(&data internetTransportData) void capture(value) { data.peers = value.Clone() }) }
+
+    fn OnAdmitted(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<internetTransportAdmitted> { data.admittedEvent.Clone() }).Connect(fn(value internetTransportAdmitted) void capture($handler) { handler(value.person, value.session) }) }
+
+    fn EmitAdmitted(self, person String, session String) void { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<internetTransportAdmitted> { data.admittedEvent.Clone() }).Emit(internetTransportAdmitted { person = strings.Copy(person) session = strings.Copy(session) }) }
+
+    fn ForgetAdmitted(self, id u64) void { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<internetTransportAdmitted> { data.admittedEvent.Clone() }).Disconnect(id) }
+
+    fn OnLinksChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitLinksChanged(self) void { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetLinksChanged(self, id u64) void { cells.Read(self.cell, fn(data internetTransportData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data internetTransportData) cells.Signal<internetTransportAdmitted> { data.admittedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data internetTransportData) cells.Signal<bool> { data.linksChangedEvent.Clone() }).Disconnect(id)
+        self.base.DisconnectHandler(id)
+    }
+
+    fn IdValue(self) String {
+        return "net"
+    }
+
+    fn DisplayName(self) String {
+        return i18n.TrIn("singularity-nearby", "Internet")
+    }
+
+    fn Builtin(self) bool {
+        return true
+    }
+
+    fn People(self) cells.List<CollabPerson> {
+        const list = cells.Handles<CollabPerson>()
+        for peer in self.Peers().Values().Items() {
+            if !peer.Open() continue
+            const p = NewCollabPerson()
+            p.SetIdValue(peer.IdValue())
+            p.SetName(peer.Name() if peer.Name() != "" else i18n.TrIn("singularity-nearby", "Guest"))
+            p.SetDeviceType("desktop")
+            p.SetProvider(self.IdValue())
+            p.SetFull(true)
+            list.Add(p.Clone())
+        }
+        return list
+    }
+
+    fn Deliver(self, person String, message jsondoc.Object) bool {
+        const peer = values.ValueOr<NetPeer>(self.Peers().Get(person), NoNetPeer())
+        if peer.IsNull() || !peer.Open() return false
+        const o = jsondoc.NewObject()
+        o.SetStringMember("t", "m")
+        o.SetObjectMember("m", message)
+        peer.Channel().Send(CollabEncode(o))
+        return true
+    }
+
+    fn CreateLink(self, session String, title String) Result<String, values.Fault> {
+        const relay = self.Service().RelayAddress()
+        if relay == "" {
+            return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-nearby", "Collaboration over the internet is turned off")))
+        }
+        const peer = NewNetPeer()
+        const got = InternetTransportNewCode() else fault { return .Err(fault) }
+        peer.SetCode(strings.Copy(got))
+        peer.SetIdValue(InternetTransportPeerId(peer.Code()))
+        peer.SetRelay(strings.Copy(relay))
+        peer.SetHosting(true)
+        peer.SetSession(strings.Copy(session))
+        peer.SetTitle(strings.Copy(title))
+        peer.SetCreated(values.RealMicros() / 1000000)
+        self.Peers().Set(peer.IdValue(), peer.Clone())
+        self.Save()
+        self.StartPeer(peer)
+        self.EmitLinksChanged()
+        return .Ok(InternetTransportLinkFor(relay, peer.Code()))
+    }
+
+    fn JoinLink(self, link String) Result<bool, values.Fault> {
+        var relay Option<String> = .None
+        var code Option<String> = .None
+        var result String = ""
+        var result2 String = ""
+        const outcome = InternetTransportParseLink(link, &result, &result2)
+        relay = .Some(strings.Copy(result))
+        code = .Some(strings.Copy(result2))
+        if !outcome {
+            return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.TrIn("singularity-nearby", "This is not a Sinty invitation link")))
+        }
+        const pid = InternetTransportPeerId(cells.OrEmpty(code))
+        const existing = values.ValueOr<NetPeer>(self.Peers().Get(pid), NoNetPeer())
+        if !existing.IsNull() {
+            if existing.Hosting() {
+                return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.TrIn("singularity-nearby", "This is your own invitation link")))
+            }
+            if existing.Client().IsNull() {
+                self.StartPeer(existing)
+            }
+            return .Ok(true)
+        }
+        const peer = NewNetPeer()
+        peer.SetCode(cells.OrEmpty(code))
+        peer.SetIdValue(strings.Copy(pid))
+        peer.SetRelay(cells.OrEmpty(relay))
+        peer.SetHosting(false)
+        peer.SetCreated(values.RealMicros() / 1000000)
+        self.Peers().Set(peer.IdValue(), peer.Clone())
+        self.Save()
+        self.StartPeer(peer)
+        self.EmitLinksChanged()
+        .Ok(true)
+    }
+
+    fn ForgetSession(self, session String) void {
+        for peer in self.Peers().Values().Copy().Items() {
+            if peer.Session() == session {
+                self.Drop(peer)
+            }
+        }
+    }
+
+    fn ForgetPerson(self, person String) void {
+        const peer = values.ValueOr<NetPeer>(self.Peers().Get(person), NoNetPeer())
+        if !peer.IsNull() {
+            self.Drop(peer)
+        }
+    }
+
+    fn RelayChanged(self) void {
+        for peer in self.Peers().Values().Items() {
+            if !peer.Client().IsNull() {
+                peer.Client().Stop()
+                peer.SetClient(NoRelayClient())
+            }
+            if self.Service().RelayAddress() != "" {
+                self.StartPeer(peer)
+            }
+        }
+    }
+
+    fn All(self) cells.List<NetPeer> {
+        return self.Peers().Values()
+    }
+
+    fn StartPeer(self, peer NetPeer) void {
+        if !peer.Client().IsNull() return
+        if self.Service().RelayAddress() == "" return
+        peer.SetClient(NewRelayClient(self.Service().IdValue(), peer.Relay(), peer.Code(), InternetTransportRoomLabel(), "host" if peer.Hosting() else "guest"))
+        const peer3 = peer.Clone()
+        const owner2 = self.Clone()
+        discard peer.Client().OnStreamReady(fn(stream streams.IOStream) void capture($peer3, $owner2) {
+            const owner = owner2.Clone()
+            const peer2 = peer3.Clone()
+            const stream2 = stream.Clone()
+            fibers.Start(fn() void capture($owner, $peer2, $stream2) {
+                owner.ConnectStream(peer2, stream2)
+            })
+        })
+        peer.Client().Start()
+    }
+
+    fn Drop(self, peer NetPeer) void {
+        const client = peer.Client()
+        const channel = peer.Channel()
+        if !channel.IsNull() && channel.Open() && !client.IsNull() {
+            const stopped = values.NewFlagVar(false)
+            const stopped3 = stopped.Clone()
+            const client3 = client.Clone()
+            discard channel.OnClosed(fn() void capture($stopped3, $client3) {
+                const stopped2 = stopped3.Clone()
+                const client2 = client3.Clone()
+                discard sit.AddTimeoutSeconds(0, 1, fn() bool capture($stopped2, $client2) {
+                    if !stopped2.Get() {
+                        client2.Stop()
+                    }
+                    stopped2.Set(true)
+                    return false
+                })
+            })
+            const stopped4 = stopped.Clone()
+            const client4 = client.Clone()
+            discard sit.AddTimeoutSeconds(0, 10, fn() bool capture($stopped4, $client4) {
+                if !stopped4.Get() {
+                    client4.Stop()
+                }
+                stopped4.Set(true)
+                return false
+            })
+            channel.Send(CollabEncode(InternetTransportBye()))
+            channel.Finish()
+        } else {
+            if !channel.IsNull() {
+                channel.Close()
+            }
+            if !client.IsNull() {
+                client.Stop()
+            }
+        }
+        peer.SetClient(NoRelayClient())
+        peer.SetChannel(NoNetChannel())
+        discard self.Peers().Unset(peer.IdValue())
+        self.Save()
+        self.base.EmitChanged()
+        self.EmitLinksChanged()
+    }
+
+    fn ConnectStream(self, peer NetPeer, stream streams.IOStream) void {
+        if !peer.Channel().IsNull() {
+            peer.Channel().Close()
+        }
+        peer.SetChannel(NoNetChannel())
+        var tls = streams.NoIOStream()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Service().OwnCertificate() else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got2 = TlsHandshake(stream, peer.Hosting(), got, .None, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            tls = got2.Clone()
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("collab: link handshake failed: " + e.Message)
+                return
+            }
+            None: {}
+        }
+        const ownFp = InternetTransportFingerprint(tls.GetCertificate())
+        const otherFp = InternetTransportFingerprint(tls.PeerCertificate())
+        const hostFp = strings.Copy(ownFp) if peer.Hosting() else strings.Copy(otherFp)
+        const guestFp = strings.Copy(otherFp) if peer.Hosting() else strings.Copy(ownFp)
+        const channel = NewNetChannel(tls)
+        const hello = jsondoc.NewObject()
+        hello.SetStringMember("t", "hello")
+        hello.SetStringMember("name", self.Service().Name())
+        hello.SetStringMember("proof", InternetTransportProof(peer.Code(), peer.Hosting(), hostFp, guestFp))
+        channel.Send(CollabEncode(hello))
+        const line = channel.ReadOne(InternetTransportHelloSeconds())
+        const answer = CollabDecode(cells.OrEmpty(line)) if !line.IsNone() else jsondoc.NoObject()
+        if answer.IsNull() || answer.GetStringMemberWithDefault("t", "") != "hello" || answer.GetStringMemberWithDefault("proof", "") != InternetTransportProof(peer.Code(), !peer.Hosting(), hostFp, guestFp) {
+            values.Debug("collab: the other side of a link did not prove it holds it")
+            channel.Close()
+            return
+        }
+        const name = PacketFilterName(.Some(answer.GetStringMemberWithDefault("name", "")))
+        if peer.Pin() != "" && peer.Pin() != otherFp {
+            channel.Send(CollabEncode(InternetTransportBye()))
+            channel.Finish()
+            return
+        }
+        if peer.Pin() == "" && peer.Hosting() {
+            self.AskHost(peer, channel, otherFp, name)
+            return
+        }
+        self.Admit(peer, channel, otherFp, name)
+    }
+
+    fn AskHost(self, peer NetPeer, channel NetChannel, fp String, name String) void {
+        const who = strings.Copy(name) if name != "" else i18n.TrIn("singularity-nearby", "Someone")
+        const decided = values.NewFlagVar(false)
+        const decided2 = decided.Clone()
+        discard channel.OnClosed(fn() void capture($decided2) {
+            decided2.Set(true)
+        })
+        const decided3 = decided.Clone()
+        const channel2 = channel.Clone()
+        const owner = self.Clone()
+        const peer2 = peer.Clone()
+        const fp2 = strings.Copy(fp)
+        const name2 = strings.Copy(name)
+        self.Service().CollabAsk(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Wants to Join"), who), i18n.Fill1(i18n.TrIn("singularity-nearby", "Opened your invitation link to “%s”. Let them in only if you sent it."), peer.Title()), NewNotificationAction(fn(actionValue String) void capture($decided3, $channel2, $owner, $peer2, $fp2, $name2) {
+            if decided3.Get() return
+            decided3.Set(true)
+            if actionValue != "accept" {
+                channel2.Send(CollabEncode(InternetTransportBye()))
+                channel2.Finish()
+                owner.Drop(peer2)
+                return
+            }
+            owner.Admit(peer2, channel2, fp2, name2)
+            owner.EmitAdmitted(peer2.IdValue(), peer2.Session())
+        }))
+    }
+
+    fn Admit(self, peer NetPeer, channel NetChannel, fp String, name String) void {
+        const first = peer.Pin() == ""
+        peer.SetPin(strings.Copy(fp))
+        if name != "" {
+            peer.SetName(strings.Copy(name))
+        }
+        peer.SetSeen(values.RealMicros() / 1000000)
+        peer.SetChannel(channel.Clone())
+        const owner = self.Clone()
+        const peer2 = peer.Clone()
+        const channel2 = channel.Clone()
+        discard channel.OnLine(fn(text String) void capture($owner, $peer2, $channel2) {
+            owner.OnLine(peer2, channel2, text)
+        })
+        const peer3 = peer.Clone()
+        const channel3 = channel.Clone()
+        const owner2 = self.Clone()
+        discard channel.OnClosed(fn() void capture($peer3, $channel3, $owner2) {
+            if !peer3.Channel().Same(channel3) return
+            peer3.SetChannel(NoNetChannel())
+            owner2.base.EmitChanged()
+        })
+        channel.Start()
+        self.Save()
+        self.base.EmitChanged()
+        if first {
+            self.EmitLinksChanged()
+        }
+        self.base.EmitConnected(peer.IdValue())
+    }
+
+    fn OnLine(self, peer NetPeer, channel NetChannel, text String) void {
+        const o = CollabDecode(text)
+        if o.IsNull() return
+        const subject = o.GetStringMemberWithDefault("t", "")
+        if subject == "m" {
+            if !o.HasMember("m") || o.GetMember("m").GetNodeType() != jsondoc.NodeType.Object return
+            peer.SetSeen(values.RealMicros() / 1000000)
+            self.base.EmitReceived(peer.IdValue(), o.GetObjectMember("m"))
+        }
+        if subject == "bye" {
+            channel.Close()
+            self.Drop(peer)
+        }
+    }
+
+    fn Expire(self) void {
+        const now = values.RealMicros() / 1000000
+        for peer in self.Peers().Values().Copy().Items() {
+            const unused = peer.Pin() == "" && now - peer.Created() > InternetTransportUnusedLinkDays() * 86400
+            const idle = peer.Pin() != "" && !peer.Open() && now - values.MaxLong(peer.Seen(), peer.Created()) > InternetTransportIdleDays() * 86400
+            if unused || idle {
+                self.Drop(peer)
+            }
+        }
+    }
+
+    fn Load(self) void {
+        if !values.FileExists(self.StatePath()) return
+        var failure Option<values.Fault> = .None
+        while true {
+            var text Option<String> = .None
+            const got = values.ReadFile(self.StatePath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Array return
+            for node in root.GetArray().GetElements().Items() {
+                if node.GetNodeType() != jsondoc.NodeType.Object continue
+                const peer = NetPeerFromJson(node.GetObject())
+                if !peer.IsNull() {
+                    self.Peers().Set(peer.IdValue(), peer.Clone())
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("collab: " + self.StatePath() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Start(self) void {
+        self.Expire()
+        for peer in self.Peers().Values().Items() {
+            self.StartPeer(peer)
+        }
+    }
+
+    fn Save(self) void {
+        const arr = jsondoc.NewArray()
+        for peer in self.Peers().Values().Items() {
+            arr.AddObjectElement(peer.ToJson())
+        }
+        const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+        node.SetArray(arr)
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.WriteFile(self.StatePath(), values.OctetsOfText(gen.ToData())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("collab: " + self.StatePath() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoInternetTransport() InternetTransport { InternetTransport { base = NoCollabTransport() cell = cells.NullCell<internetTransportData>() } }
+
+fn internetTransportFields() internetTransportData {
+
+    internetTransportData {
+        serviceValue = NoService().Weak()
+        statePath = ""
+        peers = cells.TextMap<NetPeer>(fn(value NetPeer) NetPeer { value.Clone() })
+        admittedEvent = cells.NewSignal<internetTransportAdmitted>()
+        linksChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshInternetTransport() InternetTransport {
+    const cell0 = cells.NewCell(internetTransportFields())
+    InternetTransport { base = CollabTransport { cell = cells.NewCell(collabTransportFields()) sort = .InternetTransport(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewInternetTransport(serviceValue Service, dir String) InternetTransport {
+    const made = freshInternetTransport()
+    made.SetService(serviceValue.Clone())
+    made.SetStatePath(values.JoinPath([strings.Copy(dir), "collab-links.json"]))
+    made.Load()
+    const owner = made.Clone()
+    discard sit.AddTimeoutSeconds(0, 3600, fn() bool capture($owner) {
+        owner.Expire()
+        return true
+    })
+    made
+}
+
+fn InternetTransportRoomLabel() String { "sinty-collab-link" }
+
+fn InternetTransportProofLabel() String { "sinty-collab-proof" }
+
+fn InternetTransportUnusedLinkDays() i64 { 7 }
+
+fn InternetTransportIdleDays() i64 { 30 }
+
+fn InternetTransportHelloSeconds() i32 { 20 }
+
+fn InternetTransportNewCode() Result<String, values.Fault> {
+    const raw = values.NewOctets(24)
+    var got u64 = 0
+    const got2 = streams.OpenFile(cells.OrEmpty(platform.FileForPath("/dev/urandom").GetPath())) else fault { return .Err(fault) }
+    var count i64 = 0
+    const got3 = got2.ReadAll(raw, &count, streams.NoCancellable()) else fault { return .Err(fault) }
+    got = values.UlongOfI64(count)
+    if got != values.UlongOfI32(raw.Size()) {
+        return .Err(values.NewFault("GLib.IOError.FAILED", "no randomness for the link"))
+    }
+    return .Ok(values.Replaced(values.Replaced(values.Replaced(values.EncodeBase64(raw), "+", "-"), "/", "_"), "=", ""))
+}
+
+fn InternetTransportLinkFor(relay String, code String) String {
+    return RelayClientHttpUrl(cells.Substring(relay, 0, cells.Length(relay) - 1) if strings.EndsWith(relay, "/") else strings.Copy(relay)) + "/join#" + code
+}
+
+fn InternetTransportParseLink(link String, &relay String, &code String) bool {
+    relay = ""
+    code = ""
+    const text = cells.Strip(link)
+    const at = values.LastIndexOf(text, "/join#", 0)
+    if at <= 0 return false
+    const baseUrl = cells.Substring(text, 0, at)
+    code = cells.Substring(text, at + 6, -1)
+    if strings.StartsWith(baseUrl, "https://") {
+        relay = "wss://" + cells.Substring(baseUrl, 8, -1)
+    } else {
+        if strings.StartsWith(baseUrl, "http://") {
+            relay = "ws://" + cells.Substring(baseUrl, 7, -1)
+        }
+    }
+    if cells.Length(strings.Copy(code)) < 32 || cells.Length(strings.Copy(code)) > 64 return false
+    for i in range(0, cells.Length(strings.Copy(code)), 1) {
+        const c = cells.ByteAt(strings.Copy(code), i)
+        if !cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) && c != 45 && c != 95 return false
+    }
+    return RelayClientValidUrl(strings.Copy(relay))
+}
+
+fn InternetTransportPeerId(code String) String {
+    return cells.Substring(RelayClientRoomId(code, "sinty-collab-peer"), 0, 24)
+}
+
+fn InternetTransportFingerprint(cert streams.Certificate) String {
+    const der = cert.Data()
+    return platform.ComputeForOctets(platform.ChecksumType.Sha256, der)
+}
+
+fn InternetTransportProof(code String, fromHost bool, hostFp String, guestFp String) String {
+    const h = platform.NewHmac(platform.ChecksumType.Sha256, values.OctetsOfText(code))
+    h.Update(values.OctetsOfText(InternetTransportProofLabel() + "|" + ("host" if fromHost else "guest") + "|" + hostFp + "|" + guestFp), -1)
+    return h.GetString()
+}
+
+fn InternetTransportBye() jsondoc.Object {
+    const o = jsondoc.NewObject()
+    o.SetStringMember("t", "bye")
+    return o
+}

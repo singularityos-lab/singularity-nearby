@@ -1,0 +1,935 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit.gio
+import std.text as strings
+
+struct systemConfigData {
+    enabled bool
+    broadcast bool
+    mdns bool
+    udpPort i32
+    tcpPortMin i32
+    tcpPortMax i32
+    transferPortMin i32
+    transferPortMax i32
+    deviceType String
+    allowRunCommands bool
+    extraAddresses cells.List<String>
+    relay String
+    protocols cells.List<String>
+    localsendPort i32
+    quicksharePort i32
+    localsendGroup String
+    source Option<String>
+}
+
+struct SystemConfig implements cells.Handle<SystemConfig> {
+    cell cells.Cell<systemConfigData>
+
+    fn Clone(self) SystemConfig { SystemConfig { cell = self.cell.Clone() } }
+
+    fn Same(self, other SystemConfig) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Enabled(self) bool { cells.Read(self.cell, fn(data systemConfigData) bool { data.enabled }) }
+
+    fn SetEnabled(self, value bool) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.enabled = value }) }
+
+    fn Broadcast(self) bool { cells.Read(self.cell, fn(data systemConfigData) bool { data.broadcast }) }
+
+    fn SetBroadcast(self, value bool) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.broadcast = value }) }
+
+    fn Mdns(self) bool { cells.Read(self.cell, fn(data systemConfigData) bool { data.mdns }) }
+
+    fn SetMdns(self, value bool) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.mdns = value }) }
+
+    fn UdpPort(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.udpPort }) }
+
+    fn SetUdpPort(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.udpPort = value }) }
+
+    fn TcpPortMin(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.tcpPortMin }) }
+
+    fn SetTcpPortMin(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.tcpPortMin = value }) }
+
+    fn TcpPortMax(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.tcpPortMax }) }
+
+    fn SetTcpPortMax(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.tcpPortMax = value }) }
+
+    fn TransferPortMin(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.transferPortMin }) }
+
+    fn SetTransferPortMin(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.transferPortMin = value }) }
+
+    fn TransferPortMax(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.transferPortMax }) }
+
+    fn SetTransferPortMax(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.transferPortMax = value }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data systemConfigData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn AllowRunCommands(self) bool { cells.Read(self.cell, fn(data systemConfigData) bool { data.allowRunCommands }) }
+
+    fn SetAllowRunCommands(self, value bool) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.allowRunCommands = value }) }
+
+    fn ExtraAddresses(self) cells.List<String> { cells.Read(self.cell, fn(data systemConfigData) cells.List<String> { data.extraAddresses.Clone() }) }
+
+    fn SetExtraAddresses(self, value cells.List<String>) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.extraAddresses = value.Clone() }) }
+
+    fn Relay(self) String { cells.Read(self.cell, fn(data systemConfigData) String { strings.Copy(data.relay) }) }
+
+    fn SetRelay(self, value String) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.relay = strings.Copy(value) }) }
+
+    fn Protocols(self) cells.List<String> { cells.Read(self.cell, fn(data systemConfigData) cells.List<String> { data.protocols.Clone() }) }
+
+    fn SetProtocols(self, value cells.List<String>) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.protocols = value.Clone() }) }
+
+    fn LocalsendPort(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.localsendPort }) }
+
+    fn SetLocalsendPort(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.localsendPort = value }) }
+
+    fn QuicksharePort(self) i32 { cells.Read(self.cell, fn(data systemConfigData) i32 { data.quicksharePort }) }
+
+    fn SetQuicksharePort(self, value i32) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.quicksharePort = value }) }
+
+    fn LocalsendGroup(self) String { cells.Read(self.cell, fn(data systemConfigData) String { strings.Copy(data.localsendGroup) }) }
+
+    fn SetLocalsendGroup(self, value String) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.localsendGroup = strings.Copy(value) }) }
+
+    fn Source(self) Option<String> { cells.Read(self.cell, fn(data systemConfigData) Option<String> { cells.CopyOption(data.source) }) }
+
+    fn SetSource(self, value Option<String>) void { self.cell.Edit(fn(&data systemConfigData) void capture(value) { data.source = cells.CopyOption(value) }) }
+
+    fn Read(self, kf platform.KeyFile) void {
+        const g = "Nearby"
+        var failure Option<values.Fault> = .None
+        while true {
+            if kf.HasKey(g, "Enabled") {
+                const got = kf.GetBoolean(g, "Enabled") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetEnabled(got)
+            }
+            if kf.HasKey(g, "Discovery") {
+                const got = kf.GetStringList(g, "Discovery") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const methodsValue = got.Clone()
+                self.SetBroadcast(methodsValue.Contains("broadcast"))
+                self.SetMdns(methodsValue.Contains("mdns"))
+            }
+            if kf.HasKey(g, "UdpPort") {
+                const got = kf.GetInteger(g, "UdpPort") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetUdpPort(got)
+            }
+            if kf.HasKey(g, "TcpPorts") {
+                const r = integerList(kf, g, "TcpPorts")
+                if r.Size() == 2 {
+                    self.SetTcpPortMin(r.At(0))
+                    self.SetTcpPortMax(r.At(1))
+                }
+            }
+            if kf.HasKey(g, "TransferPorts") {
+                const r = integerList(kf, g, "TransferPorts")
+                if r.Size() == 2 {
+                    self.SetTransferPortMin(r.At(0))
+                    self.SetTransferPortMax(r.At(1))
+                }
+            }
+            if kf.HasKey(g, "DeviceType") {
+                const got = kf.GetString(g, "DeviceType") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetDeviceType(strings.Copy(got))
+            }
+            if kf.HasKey(g, "AllowRunCommands") {
+                const got = kf.GetBoolean(g, "AllowRunCommands") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetAllowRunCommands(got)
+            }
+            if kf.HasKey(g, "Addresses") {
+                const got = kf.GetStringList(g, "Addresses") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetExtraAddresses(got.Clone())
+            }
+            if kf.HasKey(g, "Relay") {
+                const got = kf.GetString(g, "Relay") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetRelay(cells.Strip(got))
+            }
+            if kf.HasKey(g, "Protocols") {
+                const got = kf.GetStringList(g, "Protocols") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetProtocols(got.Clone())
+            }
+            if kf.HasKey(g, "LocalSendPort") {
+                const got = kf.GetInteger(g, "LocalSendPort") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetLocalsendPort(got)
+            }
+            if kf.HasKey(g, "LocalSendGroup") {
+                const got = kf.GetString(g, "LocalSendGroup") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetLocalsendGroup(cells.Strip(got))
+            }
+            if kf.HasKey(g, "QuickSharePort") {
+                const got = kf.GetInteger(g, "QuickSharePort") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.SetQuicksharePort(got)
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby.conf: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn ResolvedDeviceType(self) String {
+        if self.DeviceType() == "desktop" || self.DeviceType() == "laptop" || self.DeviceType() == "tablet" || self.DeviceType() == "phone" || self.DeviceType() == "tv" return self.DeviceType()
+        var chassis Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile("/sys/class/dmi/id/chassis_type") else fault {
+                failure = .Some(fault)
+                break
+            }
+            chassis = .Some(got.Text())
+            if true {
+                const t = numeric.ParseInt(cells.Strip(cells.OrEmpty(chassis)))
+                if t == 8 || t == 9 || t == 10 || t == 14 || t == 31 || t == 32 return "laptop"
+                if t == 30 return "tablet"
+            }
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.FileError") {
+                } else {
+                }
+            }
+            None: {}
+        }
+        return "desktop"
+    }
+}
+
+fn NoSystemConfig() SystemConfig { SystemConfig { cell = cells.NullCell<systemConfigData>() } }
+
+fn systemConfigFields() systemConfigData {
+
+    systemConfigData {
+        enabled = true
+        broadcast = true
+        mdns = true
+        udpPort = 1716
+        tcpPortMin = 1716
+        tcpPortMax = 1764
+        transferPortMin = 1739
+        transferPortMax = 1764
+        deviceType = ""
+        allowRunCommands = true
+        extraAddresses = cells.Texts()
+        relay = ""
+        protocols = cells.TextsOf(["localsend", "quickshare"])
+        localsendPort = 53317
+        quicksharePort = 0
+        localsendGroup = "224.0.0.167"
+        source = .None
+    }
+}
+
+fn freshSystemConfig() SystemConfig {
+
+    SystemConfig { cell = cells.NewCell(systemConfigFields()) }
+}
+
+fn NewSystemConfig() SystemConfig {
+    const made = freshSystemConfig()
+    made
+}
+
+fn SystemConfigSearchPaths() cells.List<String> {
+    var paths = cells.Texts()
+    const env = values.EnvironmentText("SINGULARITY_NEARBY_CONF")
+    if !env.IsNone() && !cells.IsText(env, "") {
+        paths.Add(cells.OrEmpty(env))
+    }
+    for dir in SystemConfigDirectories().Items() {
+        paths.Add(values.JoinPath([strings.Copy(dir), "singularity", "nearby.conf"]))
+    }
+    paths.Add(values.JoinPath([ConfigDirectory(), "singularity", "nearby.conf"]))
+    return paths.Copy()
+}
+
+fn SystemConfigLoad() SystemConfig {
+    const config = NewSystemConfig()
+    for path in SystemConfigSearchPaths().Items() {
+        if !values.FileExists(path) continue
+        const kf = platform.NewKeyFile()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = kf.LoadFromFile(path, 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn(path + ": " + e.Message)
+                continue
+            }
+            None: {}
+        }
+        config.SetSource(.Some(strings.Copy(path)))
+        config.Read(kf)
+        break
+    }
+    return config
+}
+
+struct deviceRecordData {
+    id String
+    name String
+    deviceType String
+    certificate String
+    protocolVersion i32
+    disabledPlugins cells.List<String>
+    enabledPlugins cells.List<String>
+    alwaysAllowFiles bool
+    lastAddress String
+    roomSecret String
+    pushToken String
+    bondSecret String
+    ownerHash String
+}
+
+struct DeviceRecord implements cells.Handle<DeviceRecord> {
+    cell cells.Cell<deviceRecordData>
+
+    fn Clone(self) DeviceRecord { DeviceRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other DeviceRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn Certificate(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.certificate) }) }
+
+    fn SetCertificate(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.certificate = strings.Copy(value) }) }
+
+    fn ProtocolVersion(self) i32 { cells.Read(self.cell, fn(data deviceRecordData) i32 { data.protocolVersion }) }
+
+    fn SetProtocolVersion(self, value i32) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.protocolVersion = value }) }
+
+    fn DisabledPlugins(self) cells.List<String> { cells.Read(self.cell, fn(data deviceRecordData) cells.List<String> { data.disabledPlugins.Clone() }) }
+
+    fn SetDisabledPlugins(self, value cells.List<String>) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.disabledPlugins = value.Clone() }) }
+
+    fn EnabledPlugins(self) cells.List<String> { cells.Read(self.cell, fn(data deviceRecordData) cells.List<String> { data.enabledPlugins.Clone() }) }
+
+    fn SetEnabledPlugins(self, value cells.List<String>) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.enabledPlugins = value.Clone() }) }
+
+    fn AlwaysAllowFiles(self) bool { cells.Read(self.cell, fn(data deviceRecordData) bool { data.alwaysAllowFiles }) }
+
+    fn SetAlwaysAllowFiles(self, value bool) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.alwaysAllowFiles = value }) }
+
+    fn LastAddress(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.lastAddress) }) }
+
+    fn SetLastAddress(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.lastAddress = strings.Copy(value) }) }
+
+    fn RoomSecret(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.roomSecret) }) }
+
+    fn SetRoomSecret(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.roomSecret = strings.Copy(value) }) }
+
+    fn PushToken(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.pushToken) }) }
+
+    fn SetPushToken(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.pushToken = strings.Copy(value) }) }
+
+    fn BondSecret(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.bondSecret) }) }
+
+    fn SetBondSecret(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.bondSecret = strings.Copy(value) }) }
+
+    fn OwnerHash(self) String { cells.Read(self.cell, fn(data deviceRecordData) String { strings.Copy(data.ownerHash) }) }
+
+    fn SetOwnerHash(self, value String) void { self.cell.Edit(fn(&data deviceRecordData) void capture(value) { data.ownerHash = strings.Copy(value) }) }
+}
+
+fn NoDeviceRecord() DeviceRecord { DeviceRecord { cell = cells.NullCell<deviceRecordData>() } }
+
+fn deviceRecordFields() deviceRecordData {
+
+    deviceRecordData {
+        id = ""
+        name = ""
+        deviceType = "phone"
+        certificate = ""
+        protocolVersion = PacketProtocolVersion()
+        disabledPlugins = cells.Texts()
+        enabledPlugins = cells.Texts()
+        alwaysAllowFiles = false
+        lastAddress = ""
+        roomSecret = ""
+        pushToken = ""
+        bondSecret = ""
+        ownerHash = ""
+    }
+}
+
+fn freshDeviceRecord() DeviceRecord {
+
+    DeviceRecord { cell = cells.NewCell(deviceRecordFields()) }
+}
+
+fn NewDeviceRecord(id String) DeviceRecord {
+    const made = freshDeviceRecord()
+    made.SetIdValue(strings.Copy(id))
+    made
+}
+
+struct userConfigData {
+    dir String
+    deviceId String
+    deviceName String
+    discoverable bool
+    visibility String
+    visibilityUntil i64
+    visibilityAfter String
+    accountClipboard bool
+    clipboardMinutes i32
+    clipboardKey String
+    clipboardKeyCreated i64
+    receiveFolder String
+    relay String
+    certificatePem String
+    privateKeyPem String
+    trusted cells.Map<String, DeviceRecord>
+    commands cells.List<RunCommand>
+}
+
+struct UserConfig implements cells.Handle<UserConfig> {
+    cell cells.Cell<userConfigData>
+
+    fn Clone(self) UserConfig { UserConfig { cell = self.cell.Clone() } }
+
+    fn Same(self, other UserConfig) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn DeviceName(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.deviceName) }) }
+
+    fn SetDeviceName(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.deviceName = strings.Copy(value) }) }
+
+    fn Discoverable(self) bool { cells.Read(self.cell, fn(data userConfigData) bool { data.discoverable }) }
+
+    fn SetDiscoverable(self, value bool) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.discoverable = value }) }
+
+    fn Visibility(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.visibility) }) }
+
+    fn SetVisibility(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.visibility = strings.Copy(value) }) }
+
+    fn VisibilityUntil(self) i64 { cells.Read(self.cell, fn(data userConfigData) i64 { data.visibilityUntil }) }
+
+    fn SetVisibilityUntil(self, value i64) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.visibilityUntil = value }) }
+
+    fn VisibilityAfter(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.visibilityAfter) }) }
+
+    fn SetVisibilityAfter(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.visibilityAfter = strings.Copy(value) }) }
+
+    fn AccountClipboard(self) bool { cells.Read(self.cell, fn(data userConfigData) bool { data.accountClipboard }) }
+
+    fn SetAccountClipboard(self, value bool) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.accountClipboard = value }) }
+
+    fn ClipboardMinutes(self) i32 { cells.Read(self.cell, fn(data userConfigData) i32 { data.clipboardMinutes }) }
+
+    fn SetClipboardMinutes(self, value i32) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.clipboardMinutes = value }) }
+
+    fn ClipboardKey(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.clipboardKey) }) }
+
+    fn SetClipboardKey(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.clipboardKey = strings.Copy(value) }) }
+
+    fn ClipboardKeyCreated(self) i64 { cells.Read(self.cell, fn(data userConfigData) i64 { data.clipboardKeyCreated }) }
+
+    fn SetClipboardKeyCreated(self, value i64) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.clipboardKeyCreated = value }) }
+
+    fn ReceiveFolder(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.receiveFolder) }) }
+
+    fn SetReceiveFolder(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.receiveFolder = strings.Copy(value) }) }
+
+    fn Relay(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.relay) }) }
+
+    fn SetRelay(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.relay = strings.Copy(value) }) }
+
+    fn CertificatePem(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.certificatePem) }) }
+
+    fn SetCertificatePem(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.certificatePem = strings.Copy(value) }) }
+
+    fn PrivateKeyPem(self) String { cells.Read(self.cell, fn(data userConfigData) String { strings.Copy(data.privateKeyPem) }) }
+
+    fn SetPrivateKeyPem(self, value String) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.privateKeyPem = strings.Copy(value) }) }
+
+    fn Trusted(self) cells.Map<String, DeviceRecord> { cells.Read(self.cell, fn(data userConfigData) cells.Map<String, DeviceRecord> { data.trusted.Clone() }) }
+
+    fn SetTrusted(self, value cells.Map<String, DeviceRecord>) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.trusted = value.Clone() }) }
+
+    fn Commands(self) cells.List<RunCommand> { cells.Read(self.cell, fn(data userConfigData) cells.List<RunCommand> { data.commands.Clone() }) }
+
+    fn SetCommands(self, value cells.List<RunCommand>) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.commands = value.Clone() }) }
+
+    fn Load(self) Result<bool, values.Fault> {
+        discard values.MakeDirectories(self.Dir())
+        const kf = platform.NewKeyFile()
+        const path = values.JoinPath([self.Dir(), "nearby.ini"])
+        if values.FileExists(path) {
+            const got = kf.LoadFromFile(path, 0) else fault { return .Err(fault) }
+        }
+        var chosen String = ""
+        if UserConfigHas(kf, "Identity", "Id") {
+            const got = kf.GetString("Identity", "Id") else fault { return .Err(fault) }
+            chosen = strings.Copy(got)
+        } else {
+            chosen = ""
+        }
+        self.SetDeviceId(strings.Copy(chosen))
+        if !PacketValidDeviceId(.Some(self.DeviceId())) {
+            self.SetDeviceId(values.Replaced(values.NewUuid(), "-", "_"))
+        }
+        var chosen2 String = ""
+        if UserConfigHas(kf, "Identity", "Name") {
+            const got2 = kf.GetString("Identity", "Name") else fault { return .Err(fault) }
+            chosen2 = strings.Copy(got2)
+        } else {
+            chosen2 = UserConfigDefaultName()
+        }
+        self.SetDeviceName(strings.Copy(chosen2))
+        if UserConfigHas(kf, "Settings", "Discoverable") {
+            const got3 = kf.GetBoolean("Settings", "Discoverable") else fault { return .Err(fault) }
+            self.SetDiscoverable(got3)
+        }
+        if UserConfigHas(kf, "Settings", "Visibility") {
+            const got3 = kf.GetString("Settings", "Visibility") else fault { return .Err(fault) }
+            self.SetVisibility(strings.Copy(got3))
+        } else {
+            self.SetVisibility("contacts" if self.Discoverable() else "devices")
+        }
+        if !VisibilityValid(self.Visibility()) {
+            self.SetVisibility("contacts")
+        }
+        if UserConfigHas(kf, "Settings", "VisibilityUntil") {
+            const got3 = kf.GetInt64("Settings", "VisibilityUntil") else fault { return .Err(fault) }
+            self.SetVisibilityUntil(got3)
+        }
+        if UserConfigHas(kf, "Settings", "VisibilityAfter") {
+            const got3 = kf.GetString("Settings", "VisibilityAfter") else fault { return .Err(fault) }
+            self.SetVisibilityAfter(strings.Copy(got3))
+        }
+        if UserConfigHas(kf, "Settings", "AccountClipboard") {
+            const got3 = kf.GetBoolean("Settings", "AccountClipboard") else fault { return .Err(fault) }
+            self.SetAccountClipboard(got3)
+        }
+        if UserConfigHas(kf, "Settings", "ClipboardMinutes") {
+            const got3 = kf.GetInteger("Settings", "ClipboardMinutes") else fault { return .Err(fault) }
+            self.SetClipboardMinutes(numeric.ClampInt(got3, 1, 24 * 60))
+        }
+        if UserConfigHas(kf, "Clipboard", "Key") {
+            const got3 = kf.GetString("Clipboard", "Key") else fault { return .Err(fault) }
+            self.SetClipboardKey(strings.Copy(got3))
+        }
+        if UserConfigHas(kf, "Clipboard", "Created") {
+            const got3 = kf.GetInt64("Clipboard", "Created") else fault { return .Err(fault) }
+            self.SetClipboardKeyCreated(got3)
+        }
+        var chosen3 String = ""
+        if UserConfigHas(kf, "Settings", "ReceiveFolder") {
+            const got3 = kf.GetString("Settings", "ReceiveFolder") else fault { return .Err(fault) }
+            chosen3 = strings.Copy(got3)
+        } else {
+            chosen3 = UserConfigDefaultReceiveFolder()
+        }
+        self.SetReceiveFolder(strings.Copy(chosen3))
+        if UserConfigHas(kf, "Settings", "Relay") {
+            const got4 = kf.GetString("Settings", "Relay") else fault { return .Err(fault) }
+            self.SetRelay(cells.Strip(got4))
+        }
+        for group in kf.GetGroups().Items() {
+            if !strings.StartsWith(group, "Device ") continue
+            const id = cells.Substring(group, 7, -1)
+            if !PacketValidDeviceId(.Some(strings.Copy(id))) continue
+            const r = NewDeviceRecord(id)
+            if kf.HasKey(group, "Name") {
+                const got4 = kf.GetString(group, "Name") else fault { return .Err(fault) }
+                r.SetName(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "Type") {
+                const got4 = kf.GetString(group, "Type") else fault { return .Err(fault) }
+                r.SetDeviceType(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "Protocol") {
+                const got4 = kf.GetInteger(group, "Protocol") else fault { return .Err(fault) }
+                r.SetProtocolVersion(got4)
+            }
+            if kf.HasKey(group, "DisabledPlugins") {
+                const got4 = kf.GetStringList(group, "DisabledPlugins") else fault { return .Err(fault) }
+                r.SetDisabledPlugins(got4.Clone())
+            }
+            if kf.HasKey(group, "EnabledPlugins") {
+                const got4 = kf.GetStringList(group, "EnabledPlugins") else fault { return .Err(fault) }
+                r.SetEnabledPlugins(got4.Clone())
+            }
+            if kf.HasKey(group, "AlwaysAllowFiles") {
+                const got4 = kf.GetBoolean(group, "AlwaysAllowFiles") else fault { return .Err(fault) }
+                r.SetAlwaysAllowFiles(got4)
+            }
+            if kf.HasKey(group, "Address") {
+                const got4 = kf.GetString(group, "Address") else fault { return .Err(fault) }
+                r.SetLastAddress(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "RoomSecret") {
+                const got4 = kf.GetString(group, "RoomSecret") else fault { return .Err(fault) }
+                r.SetRoomSecret(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "PushToken") {
+                const got4 = kf.GetString(group, "PushToken") else fault { return .Err(fault) }
+                r.SetPushToken(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "BondSecret") {
+                const got4 = kf.GetString(group, "BondSecret") else fault { return .Err(fault) }
+                r.SetBondSecret(strings.Copy(got4))
+            }
+            if kf.HasKey(group, "Owner") {
+                const got4 = kf.GetString(group, "Owner") else fault { return .Err(fault) }
+                r.SetOwnerHash(strings.Copy(got4))
+            }
+            const certPath = values.JoinPath([self.Dir(), "devices", id + ".pem"])
+            var pem Option<String> = .None
+            const got4 = values.ReadFile(certPath) else fault { return .Err(fault) }
+            pem = .Some(got4.Text())
+            if true {
+                r.SetCertificate(cells.OrEmpty(pem))
+            }
+            if r.Certificate() != "" {
+                self.Trusted().Set(strings.Copy(id), r.Clone())
+            }
+        }
+        self.LoadCommands()
+        const done = self.LoadIdentity() else fault { return .Err(fault) }
+        discard done
+        const done2 = self.Save() else fault { return .Err(fault) }
+        discard done2
+        .Ok(true)
+    }
+
+    fn LoadIdentity(self) Result<bool, values.Fault> {
+        const certPath = values.JoinPath([self.Dir(), "certificate.pem"])
+        const keyPath = values.JoinPath([self.Dir(), "private-key.pem"])
+        var cert Option<String> = .Some("")
+        var key Option<String> = .Some("")
+        var have = values.FileExists(certPath) && values.FileExists(keyPath)
+        if have {
+            const got = values.ReadFile(certPath) else fault { return .Err(fault) }
+            cert = .Some(got.Text())
+            const got2 = values.ReadFile(keyPath) else fault { return .Err(fault) }
+            key = .Some(got2.Text())
+            var failure Option<values.Fault> = .None
+            while true {
+                const got3 = CertsCommonName(cells.OrEmpty(cert)) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                if got3 != self.DeviceId() {
+                    have = false
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    have = false
+                }
+                None: {}
+            }
+        }
+        if !have {
+            const got = CertsGenerate(self.DeviceId()) else fault { return .Err(fault) }
+            cert = .Some(strings.Copy(got.CertPem))
+            key = .Some(strings.Copy(got.KeyPem))
+            const got2 = values.WriteFile(keyPath, values.OctetsOfText(cells.OrEmpty(key))) else fault { return .Err(fault) }
+            const got3 = values.WriteFile(certPath, values.OctetsOfText(cells.OrEmpty(cert))) else fault { return .Err(fault) }
+        }
+        self.SetCertificatePem(cells.OrEmpty(cert))
+        self.SetPrivateKeyPem(cells.OrEmpty(key))
+        .Ok(true)
+    }
+
+    fn LoadCommands(self) void {
+        self.Commands().Clear()
+        var data Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(values.JoinPath([self.Dir(), "commands.json"])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            data = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(data)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return
+            const owner = self.Clone()
+            root.GetObject().ForeachMember(fn(o jsondoc.Object, key String, node jsondoc.Node) void capture($owner) {
+                if node.GetNodeType() != jsondoc.NodeType.Object return
+                const obj = node.GetObject()
+                owner.Commands().Add(NewRunCommand(key, obj.GetStringMemberWithDefault("name", key), obj.GetStringMemberWithDefault("command", "")))
+            })
+            break
+        }
+    }
+
+    fn CommandsJson(self) String {
+        const obj = jsondoc.NewObject()
+        for c in self.Commands().Items() {
+            const entry = jsondoc.NewObject()
+            entry.SetStringMember("name", c.Name())
+            entry.SetStringMember("command", c.Command())
+            obj.SetObjectMember(c.Key(), entry)
+        }
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(obj)
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        return gen.ToData()
+    }
+
+    fn Save(self) Result<bool, values.Fault> {
+        const kf = platform.NewKeyFile()
+        kf.SetString("Identity", "Id", self.DeviceId())
+        kf.SetString("Identity", "Name", self.DeviceName())
+        kf.SetBoolean("Settings", "Discoverable", self.Discoverable())
+        kf.SetString("Settings", "Visibility", self.Visibility())
+        kf.SetInt64("Settings", "VisibilityUntil", self.VisibilityUntil())
+        kf.SetString("Settings", "VisibilityAfter", self.VisibilityAfter())
+        kf.SetBoolean("Settings", "AccountClipboard", self.AccountClipboard())
+        kf.SetInteger("Settings", "ClipboardMinutes", self.ClipboardMinutes())
+        if self.ClipboardKey() != "" {
+            kf.SetString("Clipboard", "Key", self.ClipboardKey())
+            kf.SetInt64("Clipboard", "Created", self.ClipboardKeyCreated())
+        }
+        kf.SetString("Settings", "ReceiveFolder", self.ReceiveFolder())
+        if self.Relay() != "" {
+            kf.SetString("Settings", "Relay", self.Relay())
+        }
+        const devicesDir = values.JoinPath([self.Dir(), "devices"])
+        discard values.MakeDirectories(devicesDir)
+        for r in self.Trusted().Values().Items() {
+            const group = "Device " + r.IdValue()
+            kf.SetString(group, "Name", r.Name())
+            kf.SetString(group, "Type", r.DeviceType())
+            kf.SetInteger(group, "Protocol", r.ProtocolVersion())
+            kf.SetStringList(group, "DisabledPlugins", r.DisabledPlugins())
+            kf.SetStringList(group, "EnabledPlugins", r.EnabledPlugins())
+            kf.SetBoolean(group, "AlwaysAllowFiles", r.AlwaysAllowFiles())
+            kf.SetString(group, "Address", r.LastAddress())
+            if r.RoomSecret() != "" {
+                kf.SetString(group, "RoomSecret", r.RoomSecret())
+            }
+            if r.PushToken() != "" {
+                kf.SetString(group, "PushToken", r.PushToken())
+            }
+            if r.BondSecret() != "" {
+                kf.SetString(group, "BondSecret", r.BondSecret())
+            }
+            if r.OwnerHash() != "" {
+                kf.SetString(group, "Owner", r.OwnerHash())
+            }
+            const got = values.WriteFile(values.JoinPath([strings.Copy(devicesDir), r.IdValue() + ".pem"]), values.OctetsOfText(r.Certificate())) else fault { return .Err(fault) }
+        }
+        const got = values.WriteFile(values.JoinPath([self.Dir(), "nearby.ini"]), values.OctetsOfText(kf.ToData())) else fault { return .Err(fault) }
+        const got2 = values.WriteFile(values.JoinPath([self.Dir(), "commands.json"]), values.OctetsOfText(self.CommandsJson())) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Forget(self, id String) void {
+        discard self.Trusted().Unset(id)
+        discard values.RemoveFile(values.JoinPath([self.Dir(), "devices", id + ".pem"]))
+    }
+}
+
+fn NoUserConfig() UserConfig { UserConfig { cell = cells.NullCell<userConfigData>() } }
+
+fn userConfigFields() userConfigData {
+
+    userConfigData {
+        dir = ""
+        deviceId = ""
+        deviceName = ""
+        discoverable = true
+        visibility = "contacts"
+        visibilityUntil = 0
+        visibilityAfter = "contacts"
+        accountClipboard = true
+        clipboardMinutes = 60
+        clipboardKey = ""
+        clipboardKeyCreated = 0
+        receiveFolder = ""
+        relay = ""
+        certificatePem = ""
+        privateKeyPem = ""
+        trusted = cells.TextMap<DeviceRecord>(fn(value DeviceRecord) DeviceRecord { value.Clone() })
+        commands = cells.Handles<RunCommand>()
+    }
+}
+
+fn freshUserConfig() UserConfig {
+
+    UserConfig { cell = cells.NewCell(userConfigFields()) }
+}
+
+fn NewUserConfig(dir String) UserConfig {
+    const made = freshUserConfig()
+    made.SetDir(strings.Copy(dir))
+    made
+}
+
+fn UserConfigDefaultDir() String {
+    return values.JoinPath([values.UserConfigDirectory(), "singularity", "nearby"])
+}
+
+fn UserConfigHas(kf platform.KeyFile, group String, key String) bool {
+    var failure Option<values.Fault> = .None
+    while true {
+        return kf.HasGroup(group) && kf.HasKey(group, key)
+    }
+    match failure {
+        Some(raised): {
+            if raised.Matches("GLib.KeyFileError") {
+                const e = raised.Clone()
+                return false
+            } else {
+            }
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn UserConfigDefaultName() String {
+    var name = HostName()
+    name = PacketFilterName(.Some(strings.Copy(name)))
+    return strings.Copy(name) if name != "" else "Singularity"
+}
+
+fn UserConfigDefaultReceiveFolder() String {
+    const dl = gio.GetUserSpecialDir(gio.UserDirectory.Download)
+    if !dl.IsNone() && !cells.IsText(dl, values.HomeDirectory()) return cells.OrEmpty(dl)
+    return values.JoinPath([values.HomeDirectory(), "Downloads"])
+}
+
+struct runCommandData {
+    key String
+    name String
+    command String
+}
+
+struct RunCommand implements cells.Handle<RunCommand> {
+    cell cells.Cell<runCommandData>
+
+    fn Clone(self) RunCommand { RunCommand { cell = self.cell.Clone() } }
+
+    fn Same(self, other RunCommand) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Key(self) String { cells.Read(self.cell, fn(data runCommandData) String { strings.Copy(data.key) }) }
+
+    fn SetKey(self, value String) void { self.cell.Edit(fn(&data runCommandData) void capture(value) { data.key = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data runCommandData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data runCommandData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Command(self) String { cells.Read(self.cell, fn(data runCommandData) String { strings.Copy(data.command) }) }
+
+    fn SetCommand(self, value String) void { self.cell.Edit(fn(&data runCommandData) void capture(value) { data.command = strings.Copy(value) }) }
+}
+
+fn NoRunCommand() RunCommand { RunCommand { cell = cells.NullCell<runCommandData>() } }
+
+fn runCommandFields() runCommandData {
+
+    runCommandData {
+        key = ""
+        name = ""
+        command = ""
+    }
+}
+
+fn freshRunCommand() RunCommand {
+
+    RunCommand { cell = cells.NewCell(runCommandFields()) }
+}
+
+fn NewRunCommand(key String, name String, command String) RunCommand {
+    const made = freshRunCommand()
+    made.SetKey(strings.Copy(key))
+    made.SetName(strings.Copy(name))
+    made.SetCommand(strings.Copy(command))
+    made
+}

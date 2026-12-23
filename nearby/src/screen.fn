@@ -1,0 +1,707 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct sintyScreenFailed {
+    d Device
+    message String
+}
+
+struct sintyScreenInputAdmitted {
+    d Device
+    coreId String
+    coreName String
+    coreKey String
+    port i32
+}
+
+struct screenSendData {
+    run fn(Device, Packet) void
+}
+
+struct ScreenSend implements cells.Handle<ScreenSend> {
+    cell cells.Cell<screenSendData>
+
+    fn Clone(self) ScreenSend { ScreenSend { cell = self.cell.Clone() } }
+
+    fn Same(self, other ScreenSend) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data screenSendData) void capture(d, p) { runScreenSend(data.run, d, p) }) }
+}
+
+fn NoScreenSend() ScreenSend { ScreenSend { cell = cells.NullCell<screenSendData>() } }
+
+fn NewScreenSend($run fn(Device, Packet) void) ScreenSend { ScreenSend { cell = cells.NewCell<screenSendData>(screenSendData { run = run }) } }
+
+fn runScreenSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+
+struct screenAskData {
+    run fn(String, String, String, NotificationAction) void
+}
+
+struct ScreenAsk implements cells.Handle<ScreenAsk> {
+    cell cells.Cell<screenAskData>
+
+    fn Clone(self) ScreenAsk { ScreenAsk { cell = self.cell.Clone() } }
+
+    fn Same(self, other ScreenAsk) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, summary String, body String, allow String, answer NotificationAction) void { self.cell.With(fn(data screenAskData) void capture(summary, body, allow, answer) { runScreenAsk(data.run, summary, body, allow, answer) }) }
+}
+
+fn NoScreenAsk() ScreenAsk { ScreenAsk { cell = cells.NullCell<screenAskData>() } }
+
+fn NewScreenAsk($run fn(String, String, String, NotificationAction) void) ScreenAsk { ScreenAsk { cell = cells.NewCell<screenAskData>(screenAskData { run = run }) } }
+
+fn runScreenAsk(call fn(String, String, String, NotificationAction) void, summary String, body String, allow String, answer NotificationAction) void { call(summary, body, allow, answer) }
+
+struct screenNameData {
+    run fn() String
+}
+
+struct ScreenName implements cells.Handle<ScreenName> {
+    cell cells.Cell<screenNameData>
+
+    fn Clone(self) ScreenName { ScreenName { cell = self.cell.Clone() } }
+
+    fn Same(self, other ScreenName) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) String { cells.Read(self.cell, fn(data screenNameData) String { runScreenName(data.run) }) }
+}
+
+fn NoScreenName() ScreenName { ScreenName { cell = cells.NullCell<screenNameData>() } }
+
+fn NewScreenName($run fn() String) ScreenName { ScreenName { cell = cells.NewCell<screenNameData>(screenNameData { run = run }) } }
+
+fn runScreenName(call fn() String) String { call() }
+
+struct screenRouteData {
+    run fn(Device) InetAddress
+}
+
+struct ScreenRoute implements cells.Handle<ScreenRoute> {
+    cell cells.Cell<screenRouteData>
+
+    fn Clone(self) ScreenRoute { ScreenRoute { cell = self.cell.Clone() } }
+
+    fn Same(self, other ScreenRoute) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device) InetAddress { cells.Read(self.cell, fn(data screenRouteData) InetAddress capture(d) { runScreenRoute(data.run, d) }) }
+}
+
+fn NoScreenRoute() ScreenRoute { ScreenRoute { cell = cells.NullCell<screenRouteData>() } }
+
+fn NewScreenRoute($run fn(Device) InetAddress) ScreenRoute { ScreenRoute { cell = cells.NewCell<screenRouteData>(screenRouteData { run = run }) } }
+
+fn runScreenRoute(call fn(Device) InetAddress, d Device) InetAddress { call(d) }
+
+struct sintyScreenData {
+    send ScreenSend
+    ask ScreenAsk
+    ownName ScreenName
+    route ScreenRoute
+    binary String
+    stateValue String
+    systemBus appcore.BusLink
+    coreRunning bool
+    invites cells.Map<String, String>
+    requested cells.Map<String, String>
+    viewers cells.Map<String, streams.Subprocess>
+    asking cells.Set<String>
+    capabilitiesChangedEvent cells.Signal<bool>
+    failedEvent cells.Signal<sintyScreenFailed>
+    viewingChangedEvent cells.Signal<Device>
+    inputAdmittedEvent cells.Signal<sintyScreenInputAdmitted>
+}
+
+struct SintyScreen implements cells.Handle<SintyScreen> {
+    cell cells.Cell<sintyScreenData>
+
+    fn Clone(self) SintyScreen { SintyScreen { cell = self.cell.Clone() } }
+
+    fn Same(self, other SintyScreen) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Send(self) ScreenSend { cells.Read(self.cell, fn(data sintyScreenData) ScreenSend { data.send.Clone() }) }
+
+    fn SetSend(self, value ScreenSend) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.send = value.Clone() }) }
+
+    fn Ask(self) ScreenAsk { cells.Read(self.cell, fn(data sintyScreenData) ScreenAsk { data.ask.Clone() }) }
+
+    fn SetAsk(self, value ScreenAsk) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.ask = value.Clone() }) }
+
+    fn OwnName(self) ScreenName { cells.Read(self.cell, fn(data sintyScreenData) ScreenName { data.ownName.Clone() }) }
+
+    fn SetOwnName(self, value ScreenName) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.ownName = value.Clone() }) }
+
+    fn Route(self) ScreenRoute { cells.Read(self.cell, fn(data sintyScreenData) ScreenRoute { data.route.Clone() }) }
+
+    fn SetRoute(self, value ScreenRoute) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.route = value.Clone() }) }
+
+    fn Binary(self) String { cells.Read(self.cell, fn(data sintyScreenData) String { strings.Copy(data.binary) }) }
+
+    fn SetBinary(self, value String) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.binary = strings.Copy(value) }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data sintyScreenData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn SystemBus(self) appcore.BusLink { cells.Read(self.cell, fn(data sintyScreenData) appcore.BusLink { data.systemBus.Clone() }) }
+
+    fn SetSystemBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.systemBus = value.Clone() }) }
+
+    fn CoreRunning(self) bool { cells.Read(self.cell, fn(data sintyScreenData) bool { data.coreRunning }) }
+
+    fn SetCoreRunning(self, value bool) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.coreRunning = value }) }
+
+    fn Invites(self) cells.Map<String, String> { cells.Read(self.cell, fn(data sintyScreenData) cells.Map<String, String> { data.invites.Clone() }) }
+
+    fn SetInvites(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.invites = value.Clone() }) }
+
+    fn Requested(self) cells.Map<String, String> { cells.Read(self.cell, fn(data sintyScreenData) cells.Map<String, String> { data.requested.Clone() }) }
+
+    fn SetRequested(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.requested = value.Clone() }) }
+
+    fn Viewers(self) cells.Map<String, streams.Subprocess> { cells.Read(self.cell, fn(data sintyScreenData) cells.Map<String, streams.Subprocess> { data.viewers.Clone() }) }
+
+    fn SetViewers(self, value cells.Map<String, streams.Subprocess>) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.viewers = value.Clone() }) }
+
+    fn Asking(self) cells.Set<String> { cells.Read(self.cell, fn(data sintyScreenData) cells.Set<String> { data.asking.Clone() }) }
+
+    fn SetAsking(self, value cells.Set<String>) void { self.cell.Edit(fn(&data sintyScreenData) void capture(value) { data.asking = value.Clone() }) }
+
+    fn OnCapabilitiesChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<bool> { data.capabilitiesChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitCapabilitiesChanged(self) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<bool> { data.capabilitiesChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetCapabilitiesChanged(self, id u64) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<bool> { data.capabilitiesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnFailed(self, $handler fn(Device, String) void) u64 { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenFailed> { data.failedEvent.Clone() }).Connect(fn(value sintyScreenFailed) void capture($handler) { handler(value.d, value.message) }) }
+
+    fn EmitFailed(self, d Device, message String) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenFailed> { data.failedEvent.Clone() }).Emit(sintyScreenFailed { d = d.Clone() message = strings.Copy(message) }) }
+
+    fn ForgetFailed(self, id u64) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenFailed> { data.failedEvent.Clone() }).Disconnect(id) }
+
+    fn OnViewingChanged(self, $handler fn(Device) void) u64 { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<Device> { data.viewingChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitViewingChanged(self, d Device) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<Device> { data.viewingChangedEvent.Clone() }).Emit(d) }
+
+    fn ForgetViewingChanged(self, id u64) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<Device> { data.viewingChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnInputAdmitted(self, $handler fn(Device, String, String, String, i32) void) u64 { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenInputAdmitted> { data.inputAdmittedEvent.Clone() }).Connect(fn(value sintyScreenInputAdmitted) void capture($handler) { handler(value.d, value.coreId, value.coreName, value.coreKey, value.port) }) }
+
+    fn EmitInputAdmitted(self, d Device, coreId String, coreName String, coreKey String, port i32) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenInputAdmitted> { data.inputAdmittedEvent.Clone() }).Emit(sintyScreenInputAdmitted { d = d.Clone() coreId = strings.Copy(coreId) coreName = strings.Copy(coreName) coreKey = strings.Copy(coreKey) port = port }) }
+
+    fn ForgetInputAdmitted(self, id u64) void { cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenInputAdmitted> { data.inputAdmittedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<bool> { data.capabilitiesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenFailed> { data.failedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<Device> { data.viewingChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data sintyScreenData) cells.Signal<sintyScreenInputAdmitted> { data.inputAdmittedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IsCore(self) bool {
+        return self.CoreRunning()
+    }
+
+    fn CanView(self) bool {
+        return values.IsExecutable(self.Binary()) && !values.EnvironmentText("WAYLAND_DISPLAY").IsNone()
+    }
+
+    fn SetCore(self, running bool) void {
+        if running == self.CoreRunning() return
+        self.SetCoreRunning(running)
+        self.EmitCapabilitiesChanged()
+    }
+
+    fn Incoming(self) cells.List<String> {
+        var out = cells.Texts()
+        if self.IsCore() {
+            out.Add(SintyScreenRequest())
+        }
+        if self.CanView() {
+            out.Add(SintyScreenOffer())
+        }
+        return out.Copy()
+    }
+
+    fn Outgoing(self) cells.List<String> {
+        var out = cells.Texts()
+        if self.IsCore() {
+            out.Add(SintyScreenOffer())
+        }
+        if self.CanView() {
+            out.Add(SintyScreenRequest())
+        }
+        return out.Copy()
+    }
+
+    fn CanShowOn(self, d Device) bool {
+        return self.IsCore() && d.Paired() && d.Incoming().Contains(SintyScreenOffer()) && !self.Route().Call(d).IsNull()
+    }
+
+    fn CanShowFrom(self, d Device) bool {
+        return self.CanView() && d.Paired() && d.Incoming().Contains(SintyScreenRequest()) && !self.Route().Call(d).IsNull()
+    }
+
+    fn Showing(self, d Device) bool {
+        return self.Viewers().Has(d.IdValue())
+    }
+
+    fn Offer(self, d Device) Result<bool, values.Fault> {
+        if !self.CanShowOn(d) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot show this desktop"), d.Name())))
+        }
+        const token = values.NewUuid()
+        self.Invites().Set(d.IdValue(), strings.Copy(token))
+        self.Send().Call(d, NewPacket(SintyScreenOffer(), jsondoc.NoObject()).SetString("token", token))
+        .Ok(true)
+    }
+
+    fn ShowFrom(self, d Device) Result<bool, values.Fault> {
+        if !self.CanShowFrom(d) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot share its desktop"), d.Name())))
+        }
+        const done = self.Request(d, "") else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn AddressOf(self, d Device) InetAddress {
+        return self.Route().Call(d)
+    }
+
+    fn Stop(self, d Device) void {
+        const p = values.ValueOr<streams.Subprocess>(self.Viewers().Get(d.IdValue()), streams.NoSubprocess())
+        if !p.IsNull() {
+            p.SendSignal(15)
+        }
+    }
+
+    fn Forget(self, d Device) void {
+        discard self.Invites().Unset(d.IdValue())
+        discard self.Requested().Unset(d.IdValue())
+        self.Stop(d)
+    }
+
+    fn IsCorePeer(self, d Device) bool {
+        return d.Paired() && d.Incoming().Contains(SintyScreenRequest())
+    }
+
+    fn RequestInput(self, d Device, inputState String) Result<bool, values.Fault> {
+        const got = self.Run(cells.TextsOf([self.Binary(), "-state", strings.Copy(inputState), "-id"])) else fault { return .Err(fault) }
+        const out = got.Clone()
+        const id = cells.Strip(out.At(0)) if out.Size() > 0 else ""
+        if cells.Length(id) != 32 {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This device has no screen identity")))
+        }
+        self.Requested().Set(d.IdValue(), SintyScreenModeInput())
+        self.Send().Call(d, NewPacket(SintyScreenRequest(), jsondoc.NoObject()).SetString("screen-id", id).SetString("screen-name", self.OwnName().Call()).SetString("token", "").SetString("mode", SintyScreenModeInput()))
+        .Ok(true)
+    }
+
+    fn AdoptCore(self, inputState String, coreId String, coreName String, coreKey String) Result<bool, values.Fault> {
+        const got = self.Run(cells.TextsOf([self.Binary(), "-state", strings.Copy(inputState), "-core-id", strings.Copy(coreId), "-core-name", strings.Copy(coreName), "-core-key", strings.Copy(coreKey)])) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        if self.Route().Call(d).IsNull() return
+        if p.PacketType() == SintyScreenOffer() && (self.CanView() || cells.IsText(self.Requested().Get(d.IdValue()), SintyScreenModeInput())) {
+            if !cells.IsText(p.GetString("core-key", .Some("")), "") {
+                const mode = self.Requested().Get(d.IdValue())
+                if mode.IsNone() return
+                discard self.Requested().Unset(d.IdValue())
+                if cells.IsText(mode, SintyScreenModeInput()) {
+                    const coreId = p.GetString("core-id", .Some(""))
+                    const key = p.GetString("core-key", .Some(""))
+                    const port = values.IntOfI64(p.GetInt("port", i64.From(SintyScreenPort())))
+                    if cells.Length(cells.OrEmpty(coreId)) != 32 || cells.Length(cells.OrEmpty(key)) > 128 || port <= 0 || port > 65535 return
+                    self.EmitInputAdmitted(d, cells.OrEmpty(coreId), PacketFilterName(p.GetString("core-name", .Some(d.Name()))), cells.OrEmpty(key), port)
+                    return
+                }
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const p2 = p.Clone()
+                fibers.Start(fn() void capture($owner, $d2, $p2) {
+                    owner.Adopt(d2, p2)
+                })
+                return
+            }
+            if !self.CanView() return
+            const token = p.GetString("token", .Some(""))
+            if cells.IsText(token, "") || cells.Length(cells.OrEmpty(token)) > 64 return
+            const d3 = d.Clone()
+            const token3 = cells.CopyOption(token)
+            const owner2 = self.Clone()
+            self.Ask().Call(i18n.Fill1(i18n.TrIn("singularity-nearby", "Show %s Here?"), d.Name()), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s offers its desktop to this device."), d.Name()), i18n.TrIn("singularity-nearby", "Show"), NewNotificationAction(fn(actionValue String) void capture($d3, $token3, $owner2) {
+                if actionValue != "accept" return
+                const owner = owner2.Clone()
+                const d2 = d3.Clone()
+                const token2 = cells.CopyOption(token3)
+                fibers.Start(fn() void capture($owner, $d2, $token2) {
+                    var failure Option<values.Fault> = .None
+                    while true {
+                        const outcome = owner.Request(d2, cells.OrEmpty(token2))
+                        const done = outcome else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                        discard done
+                        break
+                    }
+                    match failure {
+                        Some(e): {
+                            owner.EmitFailed(d2, e.Message)
+                        }
+                        None: {}
+                    }
+                })
+            }))
+        } else {
+            if p.PacketType() == SintyScreenRequest() && self.IsCore() {
+                const id = p.GetString("screen-id", .Some(""))
+                const name = PacketFilterName(p.GetString("screen-name", .Some(d.Name())))
+                if cells.Length(cells.OrEmpty(id)) != 32 || name == "" || cells.Length(name) > SintyScreenNameMax() return
+                const token = p.GetString("token", .Some(""))
+                const invited = self.Invites().Get(d.IdValue())
+                const input = cells.IsText(p.GetString("mode", .Some(SintyScreenModeView())), SintyScreenModeInput())
+                if !input && !cells.IsText(token, "") && cells.SameOption(invited, token) {
+                    discard self.Invites().Unset(d.IdValue())
+                    const owner = self.Clone()
+                    const d2 = d.Clone()
+                    const id2 = cells.CopyOption(id)
+                    const name2 = strings.Copy(name)
+                    fibers.Start(fn() void capture($owner, $d2, $id2, $name2) {
+                        owner.Admit(d2, cells.OrEmpty(id2), name2)
+                    })
+                    return
+                }
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const id2 = cells.CopyOption(id)
+                const name2 = strings.Copy(name)
+                fibers.Start(fn() void capture($owner, $d2, $id2, $name2, input) {
+                    owner.Consent(d2, cells.OrEmpty(id2), name2, input)
+                })
+            }
+        }
+    }
+
+    fn Consent(self, d Device, id String, name String, input bool) void {
+        if self.Trusted(id) {
+            self.Admit(d, id, name)
+            return
+        }
+        const key = d.IdValue() + "/" + id
+        if self.Asking().Has(key) return
+        discard self.Asking().Add(strings.Copy(key))
+        const owner2 = self.Clone()
+        const key2 = strings.Copy(key)
+        const d3 = d.Clone()
+        const id3 = strings.Copy(id)
+        const name3 = strings.Copy(name)
+        const answer = NewNotificationAction(fn(actionValue String) void capture($owner2, $key2, $d3, $id3, $name3) {
+            discard owner2.Asking().Remove(key2)
+            if actionValue == "accept" {
+                const owner = owner2.Clone()
+                const d2 = d3.Clone()
+                const id2 = strings.Copy(id3)
+                const name2 = strings.Copy(name3)
+                fibers.Start(fn() void capture($owner, $d2, $id2, $name2) {
+                    owner.Admit(d2, id2, name2)
+                })
+            }
+        })
+        if input {
+            self.Ask().Call(i18n.Fill1(i18n.TrIn("singularity-nearby", "Use the Keyboard and Pointer of %s Here?"), d.Name()), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s placed this desktop beside its screens. Its pointer and keyboard move here across the edge. This screen is not shared."), d.Name()), i18n.TrIn("singularity-nearby", "Allow"), answer)
+            return
+        }
+        self.Ask().Call(i18n.Fill1(i18n.TrIn("singularity-nearby", "Let %s Use This Desktop?"), d.Name()), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s sees and controls this screen with its keyboard and pointer."), d.Name()), i18n.TrIn("singularity-nearby", "Allow"), answer)
+    }
+
+    fn Request(self, d Device, token String) Result<bool, values.Fault> {
+        const got = self.Run(cells.TextsOf([self.Binary(), "-state", self.State(), "-id"])) else fault { return .Err(fault) }
+        const out = got.Clone()
+        const id = cells.Strip(out.At(0)) if out.Size() > 0 else ""
+        if cells.Length(id) != 32 {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This device has no screen identity")))
+        }
+        self.Requested().Set(d.IdValue(), SintyScreenModeView())
+        self.Send().Call(d, NewPacket(SintyScreenRequest(), jsondoc.NoObject()).SetString("screen-id", id).SetString("screen-name", self.OwnName().Call()).SetString("token", token))
+        .Ok(true)
+    }
+
+    fn Trusted(self, id String) bool {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.CoreProperty("Screens") else fault {
+                failure = .Some(fault)
+                break
+            }
+            const screens = got.Clone()
+            const iter = appcore.NewVariantIter(screens)
+            var s = appcore.NoVariant()
+            while true {
+                s = iter.NextValue()
+                if !(!s.IsNull()) break
+                if s.GetChildValue(0).GetString() == id return true
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: cannot read the Core screens: " + e.Message)
+            }
+            None: {}
+        }
+        return false
+    }
+
+    fn CoreProperty(self, name String) Result<appcore.Variant, values.Fault> {
+        const got = self.SystemBus().Call(SintyScreenCore(), SintyScreenCorePath(), "org.freedesktop.DBus.Properties", "Get", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(SintyScreenCore()), appcore.VariantString(name)])), "(v)", 5000) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        var v = appcore.NoVariant()
+        v = reply.GetChildValue(0).GetVariant()
+        return .Ok(v)
+    }
+
+    fn Admit(self, d Device, id String, name String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.SystemBus().Call(SintyScreenCore(), SintyScreenCorePath(), SintyScreenCore(), "AdmitScreen", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(id), appcore.VariantString(name)])), "", 10000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got2 = self.CoreProperty("ID") else fault {
+                failure = .Some(fault)
+                break
+            }
+            const coreId = got2.GetString()
+            const got3 = self.CoreProperty("Name") else fault {
+                failure = .Some(fault)
+                break
+            }
+            const coreName = got3.GetString()
+            const got4 = self.CoreProperty("PublicKey") else fault {
+                failure = .Some(fault)
+                break
+            }
+            const coreKey = got4.GetString()
+            var port = SintyScreenPort()
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got5 = self.CoreProperty("Port") else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                port = got5.GetInt32()
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    values.Debug("nearby: the Core does not say its port: " + e.Message)
+                }
+                None: {}
+            }
+            self.Send().Call(d, NewPacket(SintyScreenOffer(), jsondoc.NoObject()).SetString("core-id", coreId).SetString("core-name", coreName).SetString("core-key", coreKey).SetInt("port", i64.From(port)))
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFailed(d, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Adopt(self, d Device, p Packet) void {
+        const coreId = p.GetString("core-id", .Some(""))
+        const coreName = PacketFilterName(p.GetString("core-name", .Some(d.Name())))
+        const key = p.GetString("core-key", .Some(""))
+        const port = values.IntOfI64(p.GetInt("port", i64.From(SintyScreenPort())))
+        if cells.Length(cells.OrEmpty(coreId)) != 32 || cells.Length(cells.OrEmpty(key)) > 128 || port <= 0 || port > 65535 return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Run(cells.TextsOf([self.Binary(), "-state", self.State(), "-core-id", cells.OrEmpty(coreId), "-core-name", strings.Copy(coreName), "-core-key", cells.OrEmpty(key)])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            self.Stop(d)
+            const peer = self.Route().Call(d)
+            if peer.IsNull() return
+            const address = "[" + peer.ToText() + "]:" + format.I32(port) if peer.IsV6().Same(true) else peer.ToText() + ":" + format.I32(port)
+            const got2 = streams.NewSubprocess(cells.TextsOf([self.Binary(), "-window", "-state", self.State(), "-core", strings.Copy(address), "-name", self.OwnName().Call(), "-layout", SintyScreenKeyboardLayout()]), 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const proc = got2.Clone()
+            self.Viewers().Set(d.IdValue(), proc.Clone())
+            self.EmitViewingChanged(d)
+            const proc2 = proc.Clone()
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($proc2, $owner, $d2) {
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const outcome = proc2.Wait(streams.NoCancellable())
+                    const got3 = outcome else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    discard got3
+                    break
+                }
+                if values.ValueOr<streams.Subprocess>(owner.Viewers().Get(d2.IdValue()), streams.NoSubprocess()).Same(proc2) {
+                    discard owner.Viewers().Unset(d2.IdValue())
+                    owner.EmitViewingChanged(d2)
+                }
+            })
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFailed(d, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Run(self, argv cells.List<String>) Result<cells.List<String>, values.Fault> {
+        const got = streams.NewSubprocess(argv, 4 | 16) else fault { return .Err(fault) }
+        const proc = got.Clone()
+        var stdoutText Option<String> = .None
+        var stderrText Option<String> = .None
+        var output Option<String> = .None
+        var errors Option<String> = .None
+        const got2 = proc.CommunicateUtf8(.None, &output, &errors, streams.NoCancellable()) else fault { return .Err(fault) }
+        stdoutText = output
+        stderrText = errors
+        if !proc.Successful() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", cells.Strip(cells.OrEmpty(stderrText)) if !stderrText.IsNone() && cells.Strip(cells.OrEmpty(stderrText)) != "" else i18n.TrIn("singularity-nearby", "The screen helper failed")))
+        }
+        return .Ok(cells.Split(cells.Or(stdoutText, ""), "\n", 0))
+    }
+}
+
+fn NoSintyScreen() SintyScreen { SintyScreen { cell = cells.NullCell<sintyScreenData>() } }
+
+fn sintyScreenFields() sintyScreenData {
+
+    sintyScreenData {
+        send = NoScreenSend()
+        ask = NoScreenAsk()
+        ownName = NoScreenName()
+        route = NoScreenRoute()
+        binary = ""
+        stateValue = ""
+        systemBus = appcore.NoBusLink()
+        coreRunning = false
+        invites = cells.TextTable()
+        requested = cells.TextTable()
+        viewers = cells.TextMap<streams.Subprocess>(fn(value streams.Subprocess) streams.Subprocess { value.Clone() })
+        asking = cells.TextSet()
+        capabilitiesChangedEvent = cells.NewSignal<bool>()
+        failedEvent = cells.NewSignal<sintyScreenFailed>()
+        viewingChangedEvent = cells.NewSignal<Device>()
+        inputAdmittedEvent = cells.NewSignal<sintyScreenInputAdmitted>()
+    }
+}
+
+fn freshSintyScreen() SintyScreen {
+
+    SintyScreen { cell = cells.NewCell(sintyScreenFields()) }
+}
+
+fn NewSintyScreen(send ScreenSend, ask ScreenAsk, ownName ScreenName, route ScreenRoute, systemBus appcore.BusLink, binary String, stateValue String) SintyScreen {
+    const made = freshSintyScreen()
+    made.SetSend(send.Clone())
+    made.SetAsk(ask.Clone())
+    made.SetOwnName(ownName.Clone())
+    made.SetRoute(route.Clone())
+    made.SetSystemBus(systemBus.Clone())
+    made.SetBinary(strings.Copy(binary))
+    made.SetState(strings.Copy(stateValue))
+    if systemBus.IsNull() return made
+    var failure Option<values.Fault> = .None
+    while true {
+        const owner = made.Clone()
+        discard WatchSignal(systemBus, .Some(SintyScreenDbus()), .Some(SintyScreenDbus()), .Some("NameOwnerChanged"), .Some("/org/freedesktop/DBus"), .Some(SintyScreenCore()), false, fn(c appcore.BusLink, s Option<String>, p String, i String, n String, args appcore.Variant) void capture($owner) {
+            var name Option<String> = .None
+            var oldOwner Option<String> = .None
+            var newOwner Option<String> = .None
+            name = .Some(args.GetChildValue(0).GetString())
+            oldOwner = .Some(args.GetChildValue(1).GetString())
+            newOwner = .Some(args.GetChildValue(2).GetString())
+            owner.SetCore(!cells.IsText(newOwner, ""))
+        })
+        const got = systemBus.Call(SintyScreenDbus(), "/org/freedesktop/DBus", SintyScreenDbus(), "NameHasOwner", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(SintyScreenCore())])), "(b)", 2000) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const reply = got.Clone()
+        var owned = false
+        owned = reply.GetChildValue(0).GetBoolean()
+        made.SetCoreRunning(owned)
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Debug("nearby: no Sinty Core here: " + e.Message)
+        }
+        None: {}
+    }
+    made
+}
+
+fn SintyScreenOffer() String { "sinty.screen.offer" }
+
+fn SintyScreenRequest() String { "sinty.screen.request" }
+
+fn SintyScreenPort() i32 { 7412 }
+
+fn SintyScreenCore() String { "dev.sinty.Core1" }
+
+fn SintyScreenCorePath() String { "/dev/sinty/Core1" }
+
+fn SintyScreenDbus() String { "org.freedesktop.DBus" }
+
+fn SintyScreenNameMax() i32 { 64 }
+
+fn SintyScreenModeView() String { "view" }
+
+fn SintyScreenModeInput() String { "input" }
+
+fn SintyScreenKeyboardLayout() String {
+    const value = KeyboardLayoutSetting()
+    const first = cells.Strip(cells.Split(value, ",", 0).At(0))
+    first if first != "" else "us"
+}

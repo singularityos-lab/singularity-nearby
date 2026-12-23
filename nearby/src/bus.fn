@@ -1,0 +1,61 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.values
+import sit
+import std.text as strings
+
+fn driverName() String { "org.freedesktop.DBus" }
+
+/// Follows a signal like the bus library does: missing filters match everything and the handler also learns who sent it.
+fn WatchSignal(
+    link appcore.BusLink, sender Option<String>, iface Option<String>, member Option<String>, path Option<String>, first Option<String>, prefix bool,
+    $handler fn(appcore.BusLink, Option<String>, String, String, String, appcore.Variant) void
+) u32 {
+    const mine = link.Clone()
+    link.Bus().SubscribeSignal(cells.OrEmpty(sender), cells.OrEmpty(iface), cells.OrEmpty(member), cells.OrEmpty(path), cells.OrEmpty(first), 2 if prefix else 0,
+        fn(origin sinty.BusSignal, parameters sinty.Variant) void capture($mine, $handler) {
+            handler(mine, .Some(strings.Copy(origin.Sender)), origin.Path, origin.Interface, origin.Member, appcore.VariantFromSinty(parameters))
+        })
+}
+
+/// Follows a name: tells at once whether it is there, then every time it appears or goes away.
+fn WatchBusName(link appcore.BusLink, name String, $changed fn(bool) void) u32 {
+    const told = values.NewIntVar(-1)
+    const report = cells.NewSignal<bool>()
+    discard report.Connect($changed)
+    const seen = told.Clone()
+    const first = report.Clone()
+    const watched = strings.Copy(name)
+    const asking = link.Clone()
+    fibers.Start(fn() void capture($seen, $first, $watched, $asking) {
+        const there = HasOwner(asking, watched)
+        if seen.Get() == -1 {
+            seen.Set(1 if there else 0)
+            first.Emit(there)
+        }
+    })
+    link.Bus().WatchName(name, fn(there bool) void capture($told, $report) {
+        told.Set(1 if there else 0)
+        report.Emit(there)
+    })
+}
+
+/// Tells whether a name has an owner now.
+fn HasOwner(link appcore.BusLink, name String) bool {
+    const args = appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(name)]))
+    const reply = link.Call(driverName(), "/org/freedesktop/DBus", driverName(), "NameHasOwner", args, "(b)", 5000) else { return false }
+    reply.GetChildValue(0).GetBoolean()
+}
+
+/// Returns the bus of the session or of the system.
+fn ConnectBus(system bool) Result<appcore.BusLink, values.Fault> {
+    if system { return appcore.SystemLink() }
+    appcore.SessionLink()
+}
+
+/// Tells whether a text can be the name of an application on the bus.
+fn ValidAppId(id String) bool { sit.ApplicationIdIsValid(id) }

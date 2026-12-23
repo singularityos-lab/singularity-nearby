@@ -1,0 +1,441 @@
+package main
+
+import sinty.cells
+import sinty.numeric
+import sinty.values
+import std.format
+import std.text as strings
+
+struct mdnsFound {
+    address InetAddress
+    port i32
+    deviceId String
+    protocol i32
+}
+
+struct dnsNameData {
+    made bool
+}
+
+struct DnsName implements cells.Handle<DnsName> {
+    cell cells.Cell<dnsNameData>
+
+    fn Clone(self) DnsName { DnsName { cell = self.cell.Clone() } }
+
+    fn Same(self, other DnsName) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoDnsName() DnsName { DnsName { cell = cells.NullCell<dnsNameData>() } }
+
+fn dnsNameFields() dnsNameData {
+
+    dnsNameData {
+        made = true
+    }
+}
+
+fn freshDnsName() DnsName {
+
+    DnsName { cell = cells.NewCell(dnsNameFields()) }
+}
+
+fn NewDnsName() DnsName {
+    const made = freshDnsName()
+    made
+}
+
+fn DnsNameWrite(outBuf values.Octets, name String) void {
+    for label in cells.Split(name, ".", 0).Items() {
+        if label == "" continue
+        const len = values.ByteOfI32(numeric.MinInt(cells.Length(label), 63))
+        outBuf.AddAll(values.OctetsOfInts([i32.From(len)]))
+        outBuf.AddAll(values.OctetsOfText(label).Slice(0, i32.From(len)))
+    }
+    outBuf.AddAll(values.OctetsOfInts([0]))
+}
+
+fn DnsNameRead(data values.Octets, &pos i32) Option<String> {
+    const sb = cells.NewWriter()
+    var p = (pos + 0)
+    var jumped = false
+    var hops = 0
+    while p < data.Size() {
+        const len = data.At(p)
+        if i32.From(len) == 0 {
+            p += 1
+            break
+        }
+        if (i32.From(len) & 0xc0) == 0xc0 {
+            var holds = p + 1 >= data.Size()
+            if !holds {
+                hops += 1
+                holds = hops > 32
+            }
+            if holds return .None
+            const target = ((i32.From(len) & 0x3f) << 8) | i32.From(data.At(p + 1))
+            if !jumped {
+                pos = p + 2
+            }
+            jumped = true
+            p = target
+            continue
+        }
+        if p + 1 + i32.From(len) > data.Size() return .None
+        if sb.Len() > 0 {
+            sb.AppendChar(46)
+        }
+        sb.Append(values.ValidText(data.Slice(p + 1, p + 1 + i32.From(len)).Text()))
+        p += 1 + i32.From(len)
+    }
+    if !jumped {
+        pos = p
+    }
+    return .Some(sb.Text())
+}
+
+struct mdnsData {
+    socket NetSocket
+    instance String
+    deviceName String
+    deviceType String
+    tcpPort i32
+    announcing bool
+    foundEvent cells.Signal<mdnsFound>
+}
+
+struct Mdns implements cells.Handle<Mdns> {
+    cell cells.Cell<mdnsData>
+
+    fn Clone(self) Mdns { Mdns { cell = self.cell.Clone() } }
+
+    fn Same(self, other Mdns) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Socket(self) NetSocket { cells.Read(self.cell, fn(data mdnsData) NetSocket { data.socket.Clone() }) }
+
+    fn SetSocket(self, value NetSocket) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.socket = value.Clone() }) }
+
+    fn Instance(self) String { cells.Read(self.cell, fn(data mdnsData) String { strings.Copy(data.instance) }) }
+
+    fn SetInstance(self, value String) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.instance = strings.Copy(value) }) }
+
+    fn DeviceName(self) String { cells.Read(self.cell, fn(data mdnsData) String { strings.Copy(data.deviceName) }) }
+
+    fn SetDeviceName(self, value String) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.deviceName = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data mdnsData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn TcpPort(self) i32 { cells.Read(self.cell, fn(data mdnsData) i32 { data.tcpPort }) }
+
+    fn SetTcpPort(self, value i32) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.tcpPort = value }) }
+
+    fn Announcing(self) bool { cells.Read(self.cell, fn(data mdnsData) bool { data.announcing }) }
+
+    fn SetAnnouncing(self, value bool) void { self.cell.Edit(fn(&data mdnsData) void capture(value) { data.announcing = value }) }
+
+    fn OnFound(self, $handler fn(InetAddress, i32, String, i32) void) u64 { cells.Read(self.cell, fn(data mdnsData) cells.Signal<mdnsFound> { data.foundEvent.Clone() }).Connect(fn(value mdnsFound) void capture($handler) { handler(value.address, value.port, value.deviceId, value.protocol) }) }
+
+    fn EmitFound(self, address InetAddress, port i32, deviceId String, protocol i32) void { cells.Read(self.cell, fn(data mdnsData) cells.Signal<mdnsFound> { data.foundEvent.Clone() }).Emit(mdnsFound { address = address.Clone() port = port deviceId = strings.Copy(deviceId) protocol = protocol }) }
+
+    fn ForgetFound(self, id u64) void { cells.Read(self.cell, fn(data mdnsData) cells.Signal<mdnsFound> { data.foundEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data mdnsData) cells.Signal<mdnsFound> { data.foundEvent.Clone() }).Disconnect(id)
+    }
+
+    fn HostName(self) String {
+        return self.Instance() + ".local"
+    }
+
+    fn InstanceName(self) String {
+        return self.Instance() + "." + MdnsService()
+    }
+
+    fn Start(self) bool {
+        const socket = ListenToGroup(MdnsGroup(), MdnsPort(), 255) else fault {
+            values.Warn("mdns: " + fault.Message)
+            self.SetSocket(NoNetSocket())
+            return false
+        }
+        const owner = self.Clone()
+        socket.OnReadable(fn() void capture($owner) { owner.Receive() })
+        self.SetSocket(socket)
+        true
+    }
+
+    fn Stop(self) void {
+        self.Socket().Close()
+        self.SetSocket(NoNetSocket())
+    }
+
+    fn Query(self) void {
+        self.QueryName(MdnsService(), MdnsTypePtr())
+    }
+
+    fn QueryName(self, name String, typeValue u16) void {
+        if self.Socket().IsNull() return
+        const b = values.NewOctets(0)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 1)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 0)
+        DnsNameWrite(b, name)
+        MdnsPut16(b, typeValue)
+        MdnsPut16(b, 1)
+        self.Send(b)
+    }
+
+    fn Announce(self) void {
+        if self.Socket().IsNull() || !self.Announcing() return
+        self.Send(self.BuildAnswer())
+    }
+
+    fn Send(self, b values.Octets) void {
+        var sent = false
+        for entry in NetifList().Items() {
+            const f = cells.Split(entry, "\t", 0)
+            match SendOnce(f.At(1), MdnsPort(), Reach { Ttl = 255 Loopback = false }, MdnsGroup(), MdnsPort(), b) {
+                Ok(done): { sent = sent || done }
+                Err(e): { values.Debug("mdns: send on " + f.At(0) + ": " + e.Message) }
+            }
+        }
+        if sent return
+        match self.Socket().SendTo(MdnsGroup(), MdnsPort(), b) {
+            Ok(done): { discard done }
+            Err(e): { values.Debug("mdns: send: " + e.Message) }
+        }
+    }
+
+    fn RecordHeader(self, b values.Octets, name String, typeValue u16, flush bool, ttl u32) void {
+        DnsNameWrite(b, name)
+        MdnsPut16(b, typeValue)
+        MdnsPut16(b, 0x8001 if flush else 0x0001)
+        MdnsPut32(b, ttl)
+    }
+
+    fn BuildAnswer(self) values.Octets {
+        var addresses = cells.Texts()
+        for entry in NetifList().Items() {
+            addresses.Add(cells.Split(entry, "\t", 0).At(1))
+        }
+        const b = values.NewOctets(0)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 0x8400)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, 4)
+        MdnsPut16(b, 0)
+        MdnsPut16(b, values.UshortOfI32(addresses.Size()))
+        self.RecordHeader(b, MdnsService(), MdnsTypePtr(), false, 4500)
+        const ptr = values.NewOctets(0)
+        DnsNameWrite(ptr, self.InstanceName())
+        MdnsPut16(b, values.UshortOfI32(ptr.Size()))
+        b.AddAll(ptr)
+        self.RecordHeader(b, self.InstanceName(), MdnsTypeSrv(), true, 120)
+        const srv = values.NewOctets(0)
+        MdnsPut16(srv, 0)
+        MdnsPut16(srv, 0)
+        MdnsPut16(srv, values.UshortOfI32(self.TcpPort()))
+        DnsNameWrite(srv, self.HostName())
+        MdnsPut16(b, values.UshortOfI32(srv.Size()))
+        b.AddAll(srv)
+        self.RecordHeader(b, self.InstanceName(), MdnsTypeTxt(), true, 4500)
+        const txt = values.NewOctets(0)
+        const items = cells.TextsOf(["id=" + self.Instance(), "name=" + self.DeviceName(), "type=" + self.DeviceType(), "protocol=" + format.I32(PacketProtocolVersion())])
+        for item in items.Items() {
+            const len = values.ByteOfI32(numeric.MinInt(cells.Length(item), 255))
+            txt.AddAll(values.OctetsOfInts([i32.From(len)]))
+            txt.AddAll(values.OctetsOfText(item).Slice(0, i32.From(len)))
+        }
+        MdnsPut16(b, values.UshortOfI32(txt.Size()))
+        b.AddAll(txt)
+        self.RecordHeader(b, "_services._dns-sd._udp.local", MdnsTypePtr(), false, 4500)
+        const meta = values.NewOctets(0)
+        DnsNameWrite(meta, MdnsService())
+        MdnsPut16(b, values.UshortOfI32(meta.Size()))
+        b.AddAll(meta)
+        for a in addresses.Items() {
+            self.RecordHeader(b, self.HostName(), MdnsTypeA(), true, 120)
+            MdnsPut16(b, 4)
+            const addr = AddressFromText(a)
+            b.AddAll(addr.ToBytes().Slice(0, 4))
+        }
+        return b
+    }
+
+    fn Receive(self) void {
+        if self.Socket().IsNull() return
+        const got = self.Socket().Receive(9000) else { return }
+        if got.Data.Size() < 12 || got.Sender.IsNull() return
+        self.Parse(got.Data, got.Sender)
+    }
+
+    fn Answers(self, name String, qtype u16) bool {
+        const lname = values.Down(name)
+        const any = i32.From(qtype) == 255
+        if lname == MdnsService() return any || i32.From(qtype) == i32.From(MdnsTypePtr())
+        if lname == values.Down(self.InstanceName()) return any || i32.From(qtype) == i32.From(MdnsTypeSrv()) || i32.From(qtype) == i32.From(MdnsTypeTxt())
+        if lname == values.Down(self.HostName()) return any || i32.From(qtype) == i32.From(MdnsTypeA())
+        return false
+    }
+
+    fn Parse(self, d values.Octets, sender InetAddress) void {
+        if d.Size() < 12 return
+        const flags = MdnsGet16(d, 2)
+        const qd = i32.From(MdnsGet16(d, 4))
+        const an = i32.From(MdnsGet16(d, 6)) + i32.From(MdnsGet16(d, 8)) + i32.From(MdnsGet16(d, 10))
+        var p = 12
+        var asked = false
+        for i in range(0, qd, 1) {
+            const name = DnsNameRead(d, &p)
+            if name.IsNone() || p + 4 > d.Size() return
+            const qtype = MdnsGet16(d, p)
+            p += 4
+            if self.Answers(cells.OrEmpty(name), qtype) {
+                asked = true
+            }
+        }
+        if (i32.From(flags) & 0x8000) == 0 {
+            if asked {
+                self.Announce()
+            }
+            return
+        }
+        const ptrs = cells.TextSet()
+        const ports = cells.TextMap<i32>(fn(value i32) i32 { value })
+        const targets = cells.TextTable()
+        const txts = cells.TextMap<cells.Map<String, String>>(fn(value cells.Map<String, String>) cells.Map<String, String> { value.Clone() })
+        const hosts = cells.TextTable()
+        for i in range(0, an, 1) {
+            const name = DnsNameRead(d, &p)
+            if name.IsNone() || p + 10 > d.Size() return
+            const typeValue = MdnsGet16(d, p)
+            const rdlen = i32.From(MdnsGet16(d, p + 8))
+            p += 10
+            if p + rdlen > d.Size() return
+            const rd = p
+            const lname = values.Down(cells.OrEmpty(name))
+            if i32.From(typeValue) == i32.From(MdnsTypePtr()) && lname == MdnsService() {
+                var q = rd
+                const target = DnsNameRead(d, &q)
+                if !target.IsNone() {
+                    discard ptrs.Add(values.Down(cells.OrEmpty(target)))
+                }
+            } else {
+                if i32.From(typeValue) == i32.From(MdnsTypeSrv()) && rdlen >= 7 {
+                    ports.Set(strings.Copy(lname), i32.From(MdnsGet16(d, rd + 4)))
+                    var q = rd + 6
+                    const target = DnsNameRead(d, &q)
+                    if !target.IsNone() {
+                        targets.Set(strings.Copy(lname), values.Down(cells.OrEmpty(target)))
+                    }
+                } else {
+                    if i32.From(typeValue) == i32.From(MdnsTypeTxt()) {
+                        const map = cells.TextTable()
+                        var q = rd
+                        while q < rd + rdlen {
+                            const len = i32.From(d.At(q))
+                            if q + 1 + len > rd + rdlen break
+                            const item = values.ValidText(d.Slice(q + 1, q + 1 + len).Text())
+                            const eq = cells.IndexOfChar(item, 61, 0)
+                            if eq > 0 {
+                                map.Set(cells.Substring(item, 0, eq), cells.Substring(item, eq + 1, -1))
+                            }
+                            q += 1 + len
+                        }
+                        txts.Set(strings.Copy(lname), map.Clone())
+                    } else {
+                        if i32.From(typeValue) == i32.From(MdnsTypeA()) && rdlen == 4 {
+                            hosts.Set(strings.Copy(lname), format.U8(d.At(rd)) + "." + format.U8(d.At(rd + 1)) + "." + format.U8(d.At(rd + 2)) + "." + format.U8(d.At(rd + 3)))
+                        }
+                    }
+                }
+            }
+            p += rdlen
+        }
+        for inst in ptrs.Keys().Items() {
+            if !ports.Has(inst) && inst != values.Down(self.InstanceName()) {
+                self.QueryName(inst, MdnsTypeSrv())
+            }
+        }
+        for key in ports.Keys().Items() {
+            const entry = ports.At(key)
+            const inst2 = strings.Copy(key)
+            if !strings.EndsWith(inst2, "." + MdnsService()) continue
+            const txt = values.ValueOr<cells.Map<String, String>>(txts.Get(inst2), cells.NullMap<String, String>())
+            const id = txt.Get("id") if !txt.IsNull() && txt.Has("id") else .Some(cells.Substring(inst2, 0, cells.Length(inst2) - cells.Length(MdnsService()) - 1))
+            if cells.IsText(id, self.Instance()) continue
+            const protocol = numeric.ParseInt(cells.OrEmpty(txt.Get("protocol"))) if !txt.IsNull() && txt.Has("protocol") else 0
+            var address = sender.Clone()
+            const host = targets.Get(inst2)
+            if !host.IsNone() && hosts.Has(cells.OrEmpty(host)) {
+                const parsed = AddressFromText(cells.OrEmpty(hosts.Get(cells.OrEmpty(host))))
+                if !parsed.IsNull() {
+                    address = parsed.Clone()
+                }
+            }
+            self.EmitFound(address, entry, cells.OrEmpty(id), protocol)
+        }
+    }
+}
+
+fn NoMdns() Mdns { Mdns { cell = cells.NullCell<mdnsData>() } }
+
+fn mdnsFields() mdnsData {
+
+    mdnsData {
+        socket = NoNetSocket()
+        instance = ""
+        deviceName = ""
+        deviceType = ""
+        tcpPort = 0
+        announcing = true
+        foundEvent = cells.NewSignal<mdnsFound>()
+    }
+}
+
+fn freshMdns() Mdns {
+
+    Mdns { cell = cells.NewCell(mdnsFields()) }
+}
+
+fn NewMdns() Mdns {
+    const made = freshMdns()
+    made
+}
+
+fn MdnsService() String { "_kdeconnect._udp.local" }
+
+fn MdnsGroup() String { "224.0.0.251" }
+
+fn MdnsPort() u16 { 5353 }
+
+fn MdnsTypeA() u16 { 1 }
+
+fn MdnsTypePtr() u16 { 12 }
+
+fn MdnsTypeTxt() u16 { 16 }
+
+fn MdnsTypeSrv() u16 { 33 }
+
+fn MdnsPut16(b values.Octets, v u16) void {
+    b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU16(v >> 8)), i32.From(values.ByteOfI32(i32.From(v) & 0xff))]))
+}
+
+fn MdnsPut32(b values.Octets, v u32) void {
+    b.AddAll(values.OctetsOfInts([i32.From(values.ByteOfU32(v >> 24)), i32.From(values.ByteOfU32(v >> 16)), i32.From(values.ByteOfU32(v >> 8)), i32.From(values.ByteOfU32(v))]))
+}
+
+fn MdnsGet16(d values.Octets, p i32) u16 {
+    return values.UshortOfI32((i32.From(d.At(p)) << 8) | i32.From(d.At(p + 1)))
+}

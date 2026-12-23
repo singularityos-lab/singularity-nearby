@@ -1,0 +1,864 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct appCastStarted {
+    transfer String
+    d Device
+    appId String
+    incoming bool
+}
+
+struct appCastFinished {
+    transfer String
+    ok bool
+    message String
+}
+
+struct sourceFuncData {
+    run fn() bool
+}
+
+struct SourceFunc implements cells.Handle<SourceFunc> {
+    cell cells.Cell<sourceFuncData>
+
+    fn Clone(self) SourceFunc { SourceFunc { cell = self.cell.Clone() } }
+
+    fn Same(self, other SourceFunc) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) bool { cells.Read(self.cell, fn(data sourceFuncData) bool { runSourceFunc(data.run) }) }
+}
+
+fn NoSourceFunc() SourceFunc { SourceFunc { cell = cells.NullCell<sourceFuncData>() } }
+
+fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<sourceFuncData>(sourceFuncData { run = run }) } }
+
+fn runSourceFunc(call fn() bool) bool { call() }
+
+struct castAddressData {
+    run fn(Device) InetAddress
+}
+
+struct CastAddress implements cells.Handle<CastAddress> {
+    cell cells.Cell<castAddressData>
+
+    fn Clone(self) CastAddress { CastAddress { cell = self.cell.Clone() } }
+
+    fn Same(self, other CastAddress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device) InetAddress { cells.Read(self.cell, fn(data castAddressData) InetAddress capture(d) { runCastAddress(data.run, d) }) }
+}
+
+fn NoCastAddress() CastAddress { CastAddress { cell = cells.NullCell<castAddressData>() } }
+
+fn NewCastAddress($run fn(Device) InetAddress) CastAddress { CastAddress { cell = cells.NewCell<castAddressData>(castAddressData { run = run }) } }
+
+fn runCastAddress(call fn(Device) InetAddress, d Device) InetAddress { call(d) }
+
+struct pendingData {
+    callback SourceFunc
+    done bool
+    parked bool
+    ok bool
+    message String
+    sealed String
+    device Device
+}
+
+struct Pending implements cells.Handle<Pending> {
+    cell cells.Cell<pendingData>
+
+    fn Clone(self) Pending { Pending { cell = self.cell.Clone() } }
+
+    fn Same(self, other Pending) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Callback(self) SourceFunc { cells.Read(self.cell, fn(data pendingData) SourceFunc { data.callback.Clone() }) }
+
+    fn SetCallback(self, value SourceFunc) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.callback = value.Clone() }) }
+
+    fn Done(self) bool { cells.Read(self.cell, fn(data pendingData) bool { data.done }) }
+
+    fn SetDone(self, value bool) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.done = value }) }
+
+    fn Parked(self) bool { cells.Read(self.cell, fn(data pendingData) bool { data.parked }) }
+
+    fn SetParked(self, value bool) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.parked = value }) }
+
+    fn Ok(self) bool { cells.Read(self.cell, fn(data pendingData) bool { data.ok }) }
+
+    fn SetOk(self, value bool) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.ok = value }) }
+
+    fn Message(self) String { cells.Read(self.cell, fn(data pendingData) String { strings.Copy(data.message) }) }
+
+    fn SetMessage(self, value String) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.message = strings.Copy(value) }) }
+
+    fn Sealed(self) String { cells.Read(self.cell, fn(data pendingData) String { strings.Copy(data.sealed) }) }
+
+    fn SetSealed(self, value String) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.sealed = strings.Copy(value) }) }
+
+    fn Device(self) Device { cells.Read(self.cell, fn(data pendingData) Device { data.device.Clone() }) }
+
+    fn SetDevice(self, value Device) void { self.cell.Edit(fn(&data pendingData) void capture(value) { data.device = value.Clone() }) }
+}
+
+fn NoPending() Pending { Pending { cell = cells.NullCell<pendingData>() } }
+
+fn pendingFields() pendingData {
+
+    pendingData {
+        callback = NoSourceFunc()
+        done = false
+        parked = false
+        ok = false
+        message = ""
+        sealed = ""
+        device = NoDevice()
+    }
+}
+
+fn freshPending() Pending {
+
+    Pending { cell = cells.NewCell(pendingFields()) }
+}
+
+fn NewPending(device Device, callback SourceFunc) Pending {
+    const made = freshPending()
+    made.SetDevice(device.Clone())
+    made.SetCallback(callback.Clone())
+    made
+}
+
+struct helperData {
+    process streams.Subprocess
+    events streams.InputStream
+    deviceId String
+    showing bool
+}
+
+struct Helper implements cells.Handle<Helper> {
+    cell cells.Cell<helperData>
+
+    fn Clone(self) Helper { Helper { cell = self.cell.Clone() } }
+
+    fn Same(self, other Helper) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Process(self) streams.Subprocess { cells.Read(self.cell, fn(data helperData) streams.Subprocess { data.process.Clone() }) }
+
+    fn SetProcess(self, value streams.Subprocess) void { self.cell.Edit(fn(&data helperData) void capture(value) { data.process = value.Clone() }) }
+
+    fn Events(self) streams.InputStream { cells.Read(self.cell, fn(data helperData) streams.InputStream { data.events.Clone() }) }
+
+    fn SetEvents(self, value streams.InputStream) void { self.cell.Edit(fn(&data helperData) void capture(value) { data.events = value.Clone() }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data helperData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data helperData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn Showing(self) bool { cells.Read(self.cell, fn(data helperData) bool { data.showing }) }
+
+    fn SetShowing(self, value bool) void { self.cell.Edit(fn(&data helperData) void capture(value) { data.showing = value }) }
+}
+
+fn NoHelper() Helper { Helper { cell = cells.NullCell<helperData>() } }
+
+fn helperFields() helperData {
+
+    helperData {
+        process = streams.NoSubprocess()
+        events = streams.NoInputStream()
+        deviceId = ""
+        showing = false
+    }
+}
+
+fn freshHelper() Helper {
+
+    Helper { cell = cells.NewCell(helperFields()) }
+}
+
+fn NewHelper() Helper {
+    const made = freshHelper()
+    made
+}
+
+struct appCastData {
+    send MoveSend
+    address CastAddress
+    config UserConfig
+    binary String
+    waiting cells.Map<String, Pending>
+    seen cells.Map<String, i64>
+    busy cells.Set<String>
+    helpers cells.Map<String, Helper>
+    listen String
+    startedEvent cells.Signal<appCastStarted>
+    finishedEvent cells.Signal<appCastFinished>
+    noticeEvent cells.Signal<String>
+}
+
+struct AppCast implements cells.Handle<AppCast> {
+    cell cells.Cell<appCastData>
+
+    fn Clone(self) AppCast { AppCast { cell = self.cell.Clone() } }
+
+    fn Same(self, other AppCast) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Send(self) MoveSend { cells.Read(self.cell, fn(data appCastData) MoveSend { data.send.Clone() }) }
+
+    fn SetSend(self, value MoveSend) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.send = value.Clone() }) }
+
+    fn Address(self) CastAddress { cells.Read(self.cell, fn(data appCastData) CastAddress { data.address.Clone() }) }
+
+    fn SetAddress(self, value CastAddress) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.address = value.Clone() }) }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data appCastData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.config = value.Clone() }) }
+
+    fn Binary(self) String { cells.Read(self.cell, fn(data appCastData) String { strings.Copy(data.binary) }) }
+
+    fn SetBinary(self, value String) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.binary = strings.Copy(value) }) }
+
+    fn Waiting(self) cells.Map<String, Pending> { cells.Read(self.cell, fn(data appCastData) cells.Map<String, Pending> { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value cells.Map<String, Pending>) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn Seen(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data appCastData) cells.Map<String, i64> { data.seen.Clone() }) }
+
+    fn SetSeen(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.seen = value.Clone() }) }
+
+    fn Busy(self) cells.Set<String> { cells.Read(self.cell, fn(data appCastData) cells.Set<String> { data.busy.Clone() }) }
+
+    fn SetBusy(self, value cells.Set<String>) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.busy = value.Clone() }) }
+
+    fn Helpers(self) cells.Map<String, Helper> { cells.Read(self.cell, fn(data appCastData) cells.Map<String, Helper> { data.helpers.Clone() }) }
+
+    fn SetHelpers(self, value cells.Map<String, Helper>) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.helpers = value.Clone() }) }
+
+    fn Listen(self) String { cells.Read(self.cell, fn(data appCastData) String { strings.Copy(data.listen) }) }
+
+    fn SetListen(self, value String) void { self.cell.Edit(fn(&data appCastData) void capture(value) { data.listen = strings.Copy(value) }) }
+
+    fn OnStarted(self, $handler fn(String, Device, String, bool) void) u64 { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastStarted> { data.startedEvent.Clone() }).Connect(fn(value appCastStarted) void capture($handler) { handler(value.transfer, value.d, value.appId, value.incoming) }) }
+
+    fn EmitStarted(self, transfer String, d Device, appId String, incoming bool) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastStarted> { data.startedEvent.Clone() }).Emit(appCastStarted { transfer = strings.Copy(transfer) d = d.Clone() appId = strings.Copy(appId) incoming = incoming }) }
+
+    fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastStarted> { data.startedEvent.Clone() }).Disconnect(id) }
+
+    fn OnFinished(self, $handler fn(String, bool, String) void) u64 { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastFinished> { data.finishedEvent.Clone() }).Connect(fn(value appCastFinished) void capture($handler) { handler(value.transfer, value.ok, value.message) }) }
+
+    fn EmitFinished(self, transfer String, ok bool, message String) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastFinished> { data.finishedEvent.Clone() }).Emit(appCastFinished { transfer = strings.Copy(transfer) ok = ok message = strings.Copy(message) }) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastFinished> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data appCastData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data appCastData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastStarted> { data.startedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data appCastData) cells.Signal<appCastFinished> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data appCastData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Available(self) bool {
+        return values.IsExecutable(self.Binary()) && !values.EnvironmentText("WAYLAND_DISPLAY").IsNone()
+    }
+
+    fn Capabilities(self) cells.List<String> {
+        return cells.TextsOf([AppCastOffer(), AppCastResult()]) if self.Available() else cells.Texts()
+    }
+
+    fn CanCastTo(self, d Device) bool {
+        return self.Available() && d.Paired() && !d.Record().IsNull() && d.Record().Certificate() != "" && d.Incoming().Contains(AppCastOffer()) && !self.Address().Call(d).IsNull()
+    }
+
+    fn Shows(self, pid i32) bool {
+        for h in self.Helpers().Values().Items() {
+            if h.Showing() && cells.IsText(h.Process().Identifier(), format.I32(pid)) return true
+        }
+        return false
+    }
+
+    fn CloseShown(self, pid i32) void {
+        for h in self.Helpers().Values().Items() {
+            if h.Showing() && cells.IsText(h.Process().Identifier(), format.I32(pid)) {
+                h.Process().SendSignal(15)
+            }
+        }
+    }
+
+    fn Forget(self, d Device) void {
+        const table = self.Waiting()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const pending = entry.Clone()
+            if !pending.Device().Same(d) || pending.Done() continue
+            pending.SetDone(true)
+            pending.SetMessage(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name()))
+            const pending2 = pending.Clone()
+            discard sit.AddIdle(200, fn() bool capture($pending2) {
+                AppCastWake(pending2)
+                return false
+            })
+        }
+    }
+
+    fn StopAll(self) void {
+        for h in self.Helpers().Values().Items() {
+            h.Process().SendSignal(15)
+        }
+    }
+
+    fn NextEvent(self, h Helper, timeoutValue i32) Result<jsondoc.Object, values.Fault> {
+        const cancel = streams.NewCancellable()
+        const timer = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const timer2 = timer.Clone()
+        const cancel2 = cancel.Clone()
+        timer.Set(sit.AddTimeoutSeconds(0, values.UintOfI32(timeoutValue), fn() bool capture($timer2, $cancel2) {
+            timer2.Set(0)
+            cancel2.Cancel()
+            return false
+        }))
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                while true {
+                    const got = h.Events().ReadLine(cancel) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    const line = cells.CopyOption(got)
+                    if line.IsNone() {
+                        failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app stopped")))
+                        break
+                    }
+                    const ev = AppCastParse(cells.OrEmpty(line))
+                    if ev.IsNull() || !ev.HasMember("event") continue
+                    if ev.GetStringMember("event") == "ended" {
+                        const why = ev.GetStringMember("error") if ev.HasMember("error") else i18n.TrIn("singularity-nearby", "The app stopped")
+                        failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", why))
+                        break
+                    }
+                    const result = ev.Clone()
+                    if timer.Get() != 0 {
+                        discard sit.RemoveSource(timer.Get())
+                    }
+                    return .Ok(result)
+                }
+                if !failure.IsNone() break
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.IOError.CANCELLED") {
+                        const e = raised.Clone()
+                        left = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The other device timed out")))
+                        break
+                    } else {
+                        left = .Some(raised.Clone())
+                        break
+                    }
+                }
+                None: {}
+            }
+            break
+        }
+        if timer.Get() != 0 {
+            discard sit.RemoveSource(timer.Get())
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Spawn(self, key String, deviceId String, argv cells.List<String>, input bool) Result<Helper, values.Fault> {
+        const flags = 4 | (1 if input else 2)
+        const h = NewHelper()
+        const got = streams.NewSubprocess(argv, flags) else fault { return .Err(fault) }
+        h.SetProcess(got.Clone())
+        h.SetEvents(h.Process().StdoutPipe().Clone())
+        h.SetDeviceId(strings.Copy(deviceId))
+        self.Helpers().Set(strings.Copy(key), h.Clone())
+        const h2 = h.Clone()
+        const owner = self.Clone()
+        const key2 = strings.Copy(key)
+        fibers.Start(fn() void capture($h2, $owner, $key2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = h2.Process().Wait(streams.NoCancellable())
+                const got2 = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard got2
+                break
+            }
+            if values.ValueOr<Helper>(owner.Helpers().Get(key2), NoHelper()).Same(h2) {
+                discard owner.Helpers().Unset(key2)
+            }
+        })
+        return .Ok(h)
+    }
+
+    fn Drain(self, h Helper) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            while true {
+                const got = h.Events().ReadLine(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                if !(!got.IsNone()) break
+            }
+            break
+        }
+    }
+
+    fn Cast(self, d Device, transfer String, appId String, pid i32, title String) Result<bool, values.Fault> {
+        if !self.CanCastTo(d) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot show apps from this device"), d.Name())))
+        }
+        if !ValidAppId(appId) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app cannot move")))
+        }
+        if self.Waiting().Has(transfer) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This move is already running")))
+        }
+        self.EmitStarted(transfer, d, appId, false)
+        const h = values.NewVar<Helper>(NoHelper(), fn(value Helper) Helper { value.Clone() })
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Spawn("out/" + transfer, d.IdValue(), cells.TextsOf([self.Binary(), "-cast-serve", "-app", strings.Copy(appId), "-pid", format.I32(pid), "-listen", self.Listen()]), true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            h.Set(got.Clone())
+            const got2 = self.NextEvent(h.Get(), AppCastReadyTimeout()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const ready = got2.Clone()
+            if ready.GetStringMember("event") != "ready" {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app cannot be shown on another device")))
+                break
+            }
+            const body = jsondoc.NewBuilder()
+            body.BeginObject()
+            body.SetMemberName("port")
+            body.AddIntValue(ready.GetIntMember("port"))
+            body.SetMemberName("key")
+            body.AddStringValue(ready.GetStringMember("key"))
+            body.SetMemberName("width")
+            body.AddIntValue(ready.GetIntMember("width"))
+            body.SetMemberName("height")
+            body.AddIntValue(ready.GetIntMember("height"))
+            body.SetMemberName("title")
+            body.AddStringValue(title)
+            body.EndObject()
+            const got3 = EnvelopeSeal(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppCastContext(AppCastOffer(), self.Config().DeviceId(), d.IdValue(), transfer, appId), values.RealMicros() / 1000000, values.OctetsOfText(AppCastEncode(body))) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sealed = got3.Clone()
+            const got4 = self.Offer(d, transfer, appId, values.EncodeBase64(sealed)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const answer = strings.Copy(got4)
+            var stamp i64 = 0
+            const got5 = EnvelopeOpen(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppCastContext(AppCastResult(), d.IdValue(), self.Config().DeviceId(), transfer, appId), values.DecodeBase64(answer)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            stamp = got5.Timestamp
+            const plain = got5.Plain.Clone()
+            const now = values.RealMicros() / 1000000
+            if stamp < now - AppCastFreshness() || stamp > now + AppCastFreshness() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The reply timed out")))
+                break
+            }
+            const reply = AppCastParse(plain.Text())
+            if reply.IsNull() || !reply.HasMember("key") {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Unrecognized reply from the other device")))
+                break
+            }
+            const trust = jsondoc.NewBuilder()
+            trust.BeginObject()
+            trust.SetMemberName("cmd")
+            trust.AddStringValue("trust")
+            trust.SetMemberName("screen")
+            trust.AddStringValue(reply.GetStringMember("key"))
+            trust.EndObject()
+            const stdin = h.Get().Process().StdinPipe()
+            var count i64 = 0
+            const got6 = stdin.WriteAll(values.OctetsOfText(AppCastEncode(trust) + "\n"), &count, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got7 = stdin.Flush(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got8 = self.NextEvent(h.Get(), AppCastShowTimeout()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const showing = got8.Clone()
+            if showing.GetStringMember("event") != "showing" {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The other device did not show the app")))
+                break
+            }
+            h.Get().SetShowing(true)
+            const owner = self.Clone()
+            const h2 = h.Clone()
+            fibers.Start(fn() void capture($owner, $h2) {
+                owner.Drain(h2.Get())
+            })
+            self.EmitFinished(transfer, true, "")
+            break
+        }
+        match failure {
+            Some(e): {
+                if !h.Get().IsNull() {
+                    AppCastStop(h.Get())
+                }
+                self.EmitFinished(transfer, false, e.Message)
+                return .Err(e.Clone())
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn Offer(self, d Device, transfer String, appId String, sealed String) Result<String, values.Fault> {
+        const waiting = fibers.Current()
+        const resume = NewSourceFunc(fn() bool capture($waiting) {
+            waiting.Resume()
+            false
+        })
+        const pending = NewPending(d, resume)
+        self.Waiting().Set(strings.Copy(transfer), pending.Clone())
+        const timer = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const timer2 = timer.Clone()
+        const pending2 = pending.Clone()
+        const d2 = d.Clone()
+        timer.Set(sit.AddTimeoutSeconds(0, values.UintOfI32(AppCastAnswerTimeout()), fn() bool capture($timer2, $pending2, $d2) {
+            timer2.Set(0)
+            pending2.SetDone(true)
+            pending2.SetMessage(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s did not answer"), d2.Name()))
+            AppCastWake(pending2)
+            return false
+        }))
+        var left Option<values.Fault> = .None
+        while true {
+            self.Send().Call(d, NewPacket(AppCastOffer(), jsondoc.NoObject()).SetString("transfer", transfer).SetString("app", appId).SetString("sealed", sealed))
+            if !pending.Done() {
+                pending.SetParked(true)
+                fibers.Pause()
+            }
+            break
+        }
+        if timer.Get() != 0 {
+            discard sit.RemoveSource(timer.Get())
+        }
+        discard self.Waiting().Unset(transfer)
+        if !pending.Ok() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", pending.Message() if pending.Message() != "" else i18n.Fill1(i18n.TrIn("singularity-nearby", "%s could not show the app"), d.Name())))
+        }
+        return .Ok(pending.Sealed())
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        if !d.Paired() || d.Record().IsNull() || d.Record().Certificate() == "" || self.Address().Call(d).IsNull() return
+        const transfer = cells.Or(p.GetString("transfer", .Some("")), "")
+        if p.PacketType() == AppCastResult() {
+            const pending = values.ValueOr<Pending>(self.Waiting().Get(transfer), NoPending())
+            if pending.IsNull() || pending.Done() || !pending.Device().Same(d) return
+            pending.SetDone(true)
+            pending.SetOk(p.GetBool("ok", false))
+            pending.SetMessage(AppCastShortText(cells.Or(p.GetString("message", .Some("")), ""), 200))
+            pending.SetSealed(cells.Or(p.GetString("sealed", .Some("")), ""))
+            AppCastWake(pending)
+            return
+        }
+        if p.PacketType() != AppCastOffer() return
+        const appId = cells.Or(p.GetString("app", .Some("")), "")
+        const sealed = cells.Or(p.GetString("sealed", .Some("")), "")
+        if !AppCastValidTransfer(transfer) || !ValidAppId(appId) || sealed == "" || cells.Length(sealed) > 8192 return
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const transfer2 = strings.Copy(transfer)
+        const appId2 = strings.Copy(appId)
+        const sealed2 = strings.Copy(sealed)
+        fibers.Start(fn() void capture($owner, $d2, $transfer2, $appId2, $sealed2) {
+            owner.Receive(d2, transfer2, appId2, sealed2)
+        })
+    }
+
+    fn Answer(self, d Device, transfer String, ok bool, message String, sealed String) void {
+        const p = NewPacket(AppCastResult(), jsondoc.NoObject()).SetString("transfer", transfer).SetBool("ok", ok).SetString("message", message)
+        if sealed != "" {
+            discard p.SetString("sealed", sealed)
+        }
+        self.Send().Call(d, p)
+    }
+
+    fn SeenRecently(self, key String) bool {
+        const now = values.RealMicros() / 1000000
+        const stale = cells.Texts()
+        const table = self.Seen()
+        for key2 in table.Keys().Items() {
+            const entry = table.At(key2)
+            if entry < now - AppCastFreshness() * 2 {
+                stale.Add(strings.Copy(key2))
+            }
+        }
+        for k in stale.Items() {
+            discard self.Seen().Unset(k)
+        }
+        return self.Seen().Has(key)
+    }
+
+    fn Receive(self, d Device, transfer String, appId String, sealed String) void {
+        const key = d.IdValue() + "/" + transfer
+        if self.Busy().Has(key) return
+        if self.SeenRecently(key) {
+            self.Answer(d, transfer, false, i18n.TrIn("singularity-nearby", "This app was already received"), "")
+            return
+        }
+        discard self.Busy().Add(strings.Copy(key))
+        const h = values.NewVar<Helper>(NoHelper(), fn(value Helper) Helper { value.Clone() })
+        var failure Option<values.Fault> = .None
+        while true {
+            if !self.Available() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This device cannot show apps from another device")))
+                break
+            }
+            var stamp i64 = 0
+            const got = EnvelopeOpen(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppCastContext(AppCastOffer(), d.IdValue(), self.Config().DeviceId(), transfer, appId), values.DecodeBase64(sealed)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            stamp = got.Timestamp
+            const plain = got.Plain.Clone()
+            const now = values.RealMicros() / 1000000
+            if stamp < now - AppCastFreshness() || stamp > now + AppCastFreshness() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app transfer expired")))
+                break
+            }
+            self.Seen().Set(strings.Copy(key), now)
+            const body = AppCastParse(plain.Text())
+            if body.IsNull() || !body.HasMember("port") || !body.HasMember("key") {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
+                break
+            }
+            const port = body.GetIntMember("port")
+            const width i64 = body.GetIntMember("width") if body.HasMember("width") else 0
+            const height i64 = body.GetIntMember("height") if body.HasMember("height") else 0
+            const castKey = body.GetStringMember("key")
+            const title = AppCastShortText(body.GetStringMember("title") if body.HasMember("title") else strings.Copy(appId), 120)
+            if port <= 0 || port > 65535 || width <= 0 || width > i64.From(AppCastMaxSide()) || height <= 0 || height > i64.From(AppCastMaxSide()) || values.DecodeBase64(castKey).Size() != 32 {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
+                break
+            }
+            const addr = self.Address().Call(d)
+            if addr.IsNull() {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name())))
+                break
+            }
+            self.EmitStarted(transfer, d, appId, true)
+            const got2 = self.Spawn("in/" + key, d.IdValue(), cells.TextsOf([self.Binary(), "-cast-show", "-core", AppCastHostPort(addr, values.IntOfI64(port)), "-cast-key", strings.Copy(castKey), "-title", strings.Copy(title), "-app", strings.Copy(appId), "-window-size", format.I64(width) + "x" + format.I64(height), "-layout", SintyScreenKeyboardLayout()]), false) else fault {
+                failure = .Some(fault)
+                break
+            }
+            h.Set(got2.Clone())
+            const got3 = self.NextEvent(h.Get(), AppCastReadyTimeout()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const id = got3.Clone()
+            if id.GetStringMember("event") != "identity" || !id.HasMember("key") {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This device cannot show the app")))
+                break
+            }
+            const reply = jsondoc.NewBuilder()
+            reply.BeginObject()
+            reply.SetMemberName("key")
+            reply.AddStringValue(id.GetStringMember("key"))
+            reply.EndObject()
+            const got4 = EnvelopeSeal(self.Config().PrivateKeyPem(), d.Record().Certificate(), AppCastContext(AppCastResult(), self.Config().DeviceId(), d.IdValue(), transfer, appId), values.RealMicros() / 1000000, values.OctetsOfText(AppCastEncode(reply))) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sealedReply = got4.Clone()
+            h.Get().SetShowing(true)
+            const owner = self.Clone()
+            const h2 = h.Clone()
+            fibers.Start(fn() void capture($owner, $h2) {
+                owner.Drain(h2.Get())
+            })
+            self.Answer(d, transfer, true, "", values.EncodeBase64(sealedReply))
+            self.EmitFinished(transfer, true, "")
+            break
+        }
+        match failure {
+            Some(e): {
+                if !h.Get().IsNull() {
+                    AppCastStop(h.Get())
+                }
+                self.Answer(d, transfer, false, e.Message, "")
+                self.EmitFinished(transfer, false, e.Message)
+            }
+            None: {}
+        }
+        discard self.Busy().Remove(key)
+    }
+}
+
+fn NoAppCast() AppCast { AppCast { cell = cells.NullCell<appCastData>() } }
+
+fn appCastFields() appCastData {
+
+    appCastData {
+        send = NoMoveSend()
+        address = NoCastAddress()
+        config = NoUserConfig()
+        binary = ""
+        waiting = cells.TextMap<Pending>(fn(value Pending) Pending { value.Clone() })
+        seen = cells.TextMap<i64>(fn(value i64) i64 { value })
+        busy = cells.TextSet()
+        helpers = cells.TextMap<Helper>(fn(value Helper) Helper { value.Clone() })
+        listen = ":0"
+        startedEvent = cells.NewSignal<appCastStarted>()
+        finishedEvent = cells.NewSignal<appCastFinished>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshAppCast() AppCast {
+
+    AppCast { cell = cells.NewCell(appCastFields()) }
+}
+
+fn NewAppCast(send MoveSend, address CastAddress, config UserConfig, binary String) AppCast {
+    const made = freshAppCast()
+    made.SetSend(send.Clone())
+    made.SetAddress(address.Clone())
+    made.SetConfig(config.Clone())
+    made.SetBinary(strings.Copy(binary))
+    made
+}
+
+fn AppCastOffer() String { "sinty.app.cast" }
+
+fn AppCastResult() String { "sinty.app.cast.result" }
+
+fn AppCastFreshness() i64 { 300 }
+
+fn AppCastReadyTimeout() i32 { 15 }
+
+fn AppCastAnswerTimeout() i32 { 90 }
+
+fn AppCastShowTimeout() i32 { 30 }
+
+fn AppCastMaxSide() i32 { 16384 }
+
+fn AppCastContext(kind String, sender String, receiver String, transfer String, appId String) String {
+    return cells.Join("\n", cells.TextsOf([strings.Copy(kind), strings.Copy(sender), strings.Copy(receiver), strings.Copy(transfer), strings.Copy(appId)]))
+}
+
+fn AppCastHostPort(addr InetAddress, port i32) String {
+    return "[" + addr.ToText() + "]:" + format.I32(port) if addr.IsV6().Same(true) else addr.ToText() + ":" + format.I32(port)
+}
+
+fn AppCastParse(text String) jsondoc.Object {
+    const parser = jsondoc.NewParser()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = parser.LoadFromData(text) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            return jsondoc.NoObject()
+        }
+        None: {}
+    }
+    const root = parser.GetRoot()
+    return root.GetObject() if !root.IsNull() && root.GetNodeType() == jsondoc.NodeType.Object else jsondoc.NoObject()
+}
+
+fn AppCastEncode(b jsondoc.Builder) String {
+    const gen = jsondoc.NewGenerator()
+    gen.SetRoot(b.GetRoot())
+    return gen.ToData()
+}
+
+fn AppCastStop(h Helper) void {
+    h.Process().SendSignal(15)
+}
+
+fn AppCastWake(pending Pending) void {
+    if !pending.Parked() return
+    pending.SetParked(false)
+    discard pending.Callback().Call()
+}
+
+fn AppCastValidTransfer(transfer String) bool {
+    if cells.Length(transfer) < 16 || cells.Length(transfer) > 64 return false
+    for i in range(0, cells.Length(transfer), 1) {
+        const c = cells.ByteAt(transfer, i)
+        if !cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) && c != 45 && c != 95 return false
+    }
+    return true
+}
+
+fn AppCastShortText(text String, max i32) String {
+    const clean = cells.Strip(values.Replaced(values.ValidText(text), "\n", " "))
+    return cells.Substring(clean, 0, cells.CharOffset(clean, max)) if cells.CharCount(clean) > max else strings.Copy(clean)
+}

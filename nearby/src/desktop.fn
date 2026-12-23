@@ -1,0 +1,362 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+struct notificationActionData {
+    run fn(String) void
+}
+
+struct NotificationAction implements cells.Handle<NotificationAction> {
+    cell cells.Cell<notificationActionData>
+
+    fn Clone(self) NotificationAction { NotificationAction { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationAction) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, actionValue String) void { self.cell.With(fn(data notificationActionData) void capture(actionValue) { runNotificationAction(data.run, actionValue) }) }
+}
+
+fn NoNotificationAction() NotificationAction { NotificationAction { cell = cells.NullCell<notificationActionData>() } }
+
+fn NewNotificationAction($run fn(String) void) NotificationAction { NotificationAction { cell = cells.NewCell<notificationActionData>(notificationActionData { run = run }) } }
+
+fn runNotificationAction(call fn(String) void, actionValue String) void { call(actionValue) }
+
+struct notificationReplyData {
+    run fn(String) void
+}
+
+struct NotificationReply implements cells.Handle<NotificationReply> {
+    cell cells.Cell<notificationReplyData>
+
+    fn Clone(self) NotificationReply { NotificationReply { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationReply) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, text String) void { self.cell.With(fn(data notificationReplyData) void capture(text) { runNotificationReply(data.run, text) }) }
+}
+
+fn NoNotificationReply() NotificationReply { NotificationReply { cell = cells.NullCell<notificationReplyData>() } }
+
+fn NewNotificationReply($run fn(String) void) NotificationReply { NotificationReply { cell = cells.NewCell<notificationReplyData>(notificationReplyData { run = run }) } }
+
+fn runNotificationReply(call fn(String) void, text String) void { call(text) }
+
+struct notificationClosedData {
+    run fn(u32) void
+}
+
+struct NotificationClosed implements cells.Handle<NotificationClosed> {
+    cell cells.Cell<notificationClosedData>
+
+    fn Clone(self) NotificationClosed { NotificationClosed { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationClosed) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, reason u32) void { self.cell.With(fn(data notificationClosedData) void capture(reason) { runNotificationClosed(data.run, reason) }) }
+}
+
+fn NoNotificationClosed() NotificationClosed { NotificationClosed { cell = cells.NullCell<notificationClosedData>() } }
+
+fn NewNotificationClosed($run fn(u32) void) NotificationClosed { NotificationClosed { cell = cells.NewCell<notificationClosedData>(notificationClosedData { run = run }) } }
+
+fn runNotificationClosed(call fn(u32) void, reason u32) void { call(reason) }
+
+struct notificationHandlersData {
+    onAction NotificationAction
+    onReply NotificationReply
+    onClosed NotificationClosed
+}
+
+struct NotificationHandlers implements cells.Handle<NotificationHandlers> {
+    cell cells.Cell<notificationHandlersData>
+
+    fn Clone(self) NotificationHandlers { NotificationHandlers { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationHandlers) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn OnAction(self) NotificationAction { cells.Read(self.cell, fn(data notificationHandlersData) NotificationAction { data.onAction.Clone() }) }
+
+    fn SetOnAction(self, value NotificationAction) void { self.cell.Edit(fn(&data notificationHandlersData) void capture(value) { data.onAction = value.Clone() }) }
+
+    fn OnReply(self) NotificationReply { cells.Read(self.cell, fn(data notificationHandlersData) NotificationReply { data.onReply.Clone() }) }
+
+    fn SetOnReply(self, value NotificationReply) void { self.cell.Edit(fn(&data notificationHandlersData) void capture(value) { data.onReply = value.Clone() }) }
+
+    fn OnClosed(self) NotificationClosed { cells.Read(self.cell, fn(data notificationHandlersData) NotificationClosed { data.onClosed.Clone() }) }
+
+    fn SetOnClosed(self, value NotificationClosed) void { self.cell.Edit(fn(&data notificationHandlersData) void capture(value) { data.onClosed = value.Clone() }) }
+}
+
+fn NoNotificationHandlers() NotificationHandlers { NotificationHandlers { cell = cells.NullCell<notificationHandlersData>() } }
+
+fn notificationHandlersFields() notificationHandlersData {
+
+    notificationHandlersData {
+        onAction = NoNotificationAction()
+        onReply = NoNotificationReply()
+        onClosed = NoNotificationClosed()
+    }
+}
+
+fn freshNotificationHandlers() NotificationHandlers {
+
+    NotificationHandlers { cell = cells.NewCell(notificationHandlersFields()) }
+}
+
+fn NewNotificationHandlers() NotificationHandlers {
+    const made = freshNotificationHandlers()
+    made
+}
+
+struct desktopData {
+    bus appcore.BusLink
+    handlers cells.Map<u32, NotificationHandlers>
+}
+
+struct Desktop implements cells.Handle<Desktop> {
+    cell cells.Cell<desktopData>
+
+    fn Clone(self) Desktop { Desktop { cell = self.cell.Clone() } }
+
+    fn Same(self, other Desktop) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn BusValue(self) appcore.BusLink { cells.Read(self.cell, fn(data desktopData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBusValue(self, value appcore.BusLink) void { self.cell.Edit(fn(&data desktopData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Handlers(self) cells.Map<u32, NotificationHandlers> { cells.Read(self.cell, fn(data desktopData) cells.Map<u32, NotificationHandlers> { data.handlers.Clone() }) }
+
+    fn SetHandlers(self, value cells.Map<u32, NotificationHandlers>) void { self.cell.Edit(fn(&data desktopData) void capture(value) { data.handlers = value.Clone() }) }
+
+    fn OnSignal(self, conn appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        if name == "ActionInvoked" {
+            var id u32 = 0
+            var key Option<String> = .None
+            id = parameters.GetChildValue(0).GetUint32()
+            key = .Some(parameters.GetChildValue(1).GetString())
+            const h = values.ValueOr<NotificationHandlers>(self.Handlers().Get(id), NoNotificationHandlers())
+            if !h.IsNull() && !h.OnAction().IsNull() {
+                h.OnAction().Call(cells.OrEmpty(key))
+            }
+        } else {
+            if name == "NotificationReplied" {
+                var id u32 = 0
+                var text Option<String> = .None
+                id = parameters.GetChildValue(0).GetUint32()
+                text = .Some(parameters.GetChildValue(1).GetString())
+                const h = values.ValueOr<NotificationHandlers>(self.Handlers().Get(id), NoNotificationHandlers())
+                if !h.IsNull() && !h.OnReply().IsNull() {
+                    h.OnReply().Call(cells.OrEmpty(text))
+                }
+            } else {
+                if name == "NotificationClosed" {
+                    var id u32 = 0
+                    var reason u32 = 0
+                    id = parameters.GetChildValue(0).GetUint32()
+                    reason = parameters.GetChildValue(1).GetUint32()
+                    const h = values.ValueOr<NotificationHandlers>(self.Handlers().Get(id), NoNotificationHandlers())
+                    discard self.Handlers().Unset(id)
+                    if !h.IsNull() && !h.OnClosed().IsNull() {
+                        h.OnClosed().Call(reason)
+                    }
+                }
+            }
+        }
+    }
+
+    fn SendNotification(self, appName String, icon String, summary String, body String, actions cells.List<String>, extraHints cells.Map<String, appcore.Variant>, replaces u32, onAction NotificationAction, onReply NotificationReply, onClosed NotificationClosed, timeoutValue i32) u32 {
+        const hints = appcore.NewVariantBuilder("a{sv}")
+        hints.AddEntry(appcore.VariantString("desktop-entry"), appcore.VariantVariant(appcore.VariantString(DesktopAppId())))
+        if !extraHints.IsNull() {
+            for k in extraHints.Keys().Items() {
+                hints.AddEntry(appcore.VariantString(k), appcore.VariantVariant(values.ValueOr<appcore.Variant>(extraHints.Get(k), appcore.NoVariant())))
+            }
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.BusValue().Call(DesktopBus(), DesktopPath(), DesktopBus(), "Notify", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(appName), appcore.VariantUint32(replaces), appcore.VariantString(icon), appcore.VariantString(summary), appcore.VariantString(body), appcore.VariantStrv(actions), hints.End(), appcore.VariantInt32(timeoutValue)])), "(u)", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const reply = got.Clone()
+            var id u32 = 0
+            id = reply.GetChildValue(0).GetUint32()
+            const h = NewNotificationHandlers()
+            h.SetOnAction(onAction.Clone())
+            h.SetOnReply(onReply.Clone())
+            h.SetOnClosed(onClosed.Clone())
+            self.Handlers().Set(id, h.Clone())
+            return id
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: no notification server: " + e.Message)
+                return 0
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Close(self, id u32) void {
+        if id == 0 return
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner, id) {
+            discard owner.BusValue().Call(DesktopBus(), DesktopPath(), DesktopBus(), "CloseNotification", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantUint32(id)])), "", 5000)
+        })
+    }
+
+    fn Forget(self, id u32) void {
+        discard self.Handlers().Unset(id)
+    }
+
+    fn ShowInFiles(self, uri String) void {
+        const items = cells.TextsOf([strings.Copy(uri)])
+        const owner = self.Clone()
+        const items2 = items.Clone()
+        const uri2 = strings.Copy(uri)
+        fibers.Start(fn() void capture($owner, $items2, $uri2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = owner.BusValue().Call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantStrv(items2), appcore.VariantString("")])), "", 5000)
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard got
+                break
+            }
+            match failure {
+                Some(e): {
+                    const parent = platform.FileForUri(uri2).GetParent()
+                    if !parent.IsNull() {
+                        DesktopOpenUri(parent.GetUri())
+                    }
+                }
+                None: {}
+            }
+        })
+    }
+}
+
+fn NoDesktop() Desktop { Desktop { cell = cells.NullCell<desktopData>() } }
+
+fn desktopFields() desktopData {
+
+    desktopData {
+        bus = appcore.NoBusLink()
+        handlers = cells.UintMap<NotificationHandlers>(fn(value NotificationHandlers) NotificationHandlers { value.Clone() })
+    }
+}
+
+fn freshDesktop() Desktop {
+
+    Desktop { cell = cells.NewCell(desktopFields()) }
+}
+
+fn NewDesktop(bus appcore.BusLink) Desktop {
+    const made = freshDesktop()
+    made.SetBusValue(bus.Clone())
+    const owner = made.Clone()
+    discard WatchSignal(bus, .None, .Some(DesktopBus()), .None, .Some(DesktopPath()), .None, false, fn(value1 appcore.BusLink, value2 Option<String>, value3 String, value4 String, value5 String, value6 appcore.Variant) void capture($owner) { discard owner.OnSignal(value1, value2, value3, value4, value5, value6) })
+    made
+}
+
+fn DesktopAppId() String { "dev.sinty.Nearby" }
+
+fn DesktopBus() String { "org.freedesktop.Notifications" }
+
+fn DesktopPath() String { "/org/freedesktop/Notifications" }
+
+fn DesktopOpenUri(uri String) void {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = appcore.LaunchUri(uri) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Warn("nearby: cannot open " + uri + ": " + e.Message)
+        }
+        None: {}
+    }
+}
+
+fn DesktopBatteryLevel(&charging bool) i32 {
+    charging = false
+    var total = -1
+    var failure Option<values.Fault> = .None
+    while true {
+        const root = cells.Or(values.EnvironmentText("SINGULARITY_NEARBY_POWER_SUPPLY"), "/sys/class/power_supply")
+        const got = values.OpenFolder(root) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const dir = got.Clone()
+        var n Option<String> = .None
+        while true {
+            n = dir.ReadName()
+            if !(!n.IsNone()) break
+            const basePath = values.JoinPath([strings.Copy(root), cells.OrEmpty(n)])
+            var typeValue Option<String> = .None
+            const got2 = values.ReadFile(values.JoinPath([strings.Copy(basePath), "type"])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            typeValue = .Some(got2.Text())
+            if !true || cells.Strip(cells.OrEmpty(typeValue)) != "Battery" continue
+            var cap Option<String> = .None
+            var status Option<String> = .None
+            const got3 = values.ReadFile(values.JoinPath([strings.Copy(basePath), "capacity"])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            cap = .Some(got3.Text())
+            if true {
+                total = numeric.ParseInt(cells.Strip(cells.OrEmpty(cap)))
+            }
+            const got4 = values.ReadFile(values.JoinPath([strings.Copy(basePath), "status"])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            status = .Some(got4.Text())
+            if true {
+                charging = cells.Strip(cells.OrEmpty(status)) == "Charging" || cells.Strip(cells.OrEmpty(status)) == "Full"
+            }
+            break
+        }
+        if !failure.IsNone() break
+        break
+    }
+    return total
+}

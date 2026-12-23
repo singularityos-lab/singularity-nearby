@@ -1,0 +1,90 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.values
+
+struct runningService {
+    held Option<Service>
+}
+
+fn terminateSignal() i32 { 15 }
+
+fn interruptSignal() i32 { 2 }
+
+fn OpenLink(link String) i32 {
+    const bus = ConnectBus(false) else e {
+        values.PrintError(e.Message + "\n")
+        return 1
+    }
+    const args = appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(link)]))
+    const reply = bus.Call("dev.sinty.Nearby", collabPath(), collabInterface(), "OpenLink", args, "", 15000) else e {
+        values.PrintError(e.Message + "\n")
+        return 1
+    }
+    discard reply
+    0
+}
+
+/// Puts the service on the bus and starts it.
+fn serveOn(link appcore.BusLink, config UserConfig, system SystemConfig) Result<Service, values.Fault> {
+    const made = NewService(link, config, system) else fault { return .Err(fault) }
+    const shown = ExportService(made, link) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem)) }
+    holdExport($shown)
+    const together = ExportCollab(made.Collab(), link) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem)) }
+    holdExport($together)
+    const started = made.Start() else fault { return .Err(fault) }
+    discard started
+    .Ok(made)
+}
+
+fn main(args [String]) i32 {
+    values.UseLocale()
+    i18n.SetLocale("singularity-nearby", i18n.ProgramLocaleDirectory())
+    const given = cells.TextsOf(args)
+    if given.Size() == 3 && given.At(1) == "--join" { return OpenLink(given.At(2)) }
+    const system = SystemConfigLoad()
+    if !system.Enabled() {
+        values.Say("nearby: disabled in " + cells.Or(system.Source(), "nearby.conf"))
+        return 0
+    }
+    const config = NewUserConfig(cells.Or(values.EnvironmentText("SINGULARITY_NEARBY_DIR"), UserConfigDefaultDir()))
+    const loaded = config.Load() else e {
+        values.Warn("nearby: cannot load the settings: " + e.Message)
+        return 1
+    }
+    discard loaded
+    const loop = fibers.NewMainLoop()
+    const link = ConnectBus(false) else {
+        values.Warn("nearby: lost or could not own dev.sinty.Nearby")
+        return 0
+    }
+    const running = cells.NewCell(runningService { held = .None })
+    match serveOn(link, config, system) {
+        Ok(made): running.Edit(fn(&data runningService) void capture(made) { data.held = .Some(made.Clone()) })
+        Err(e): {
+            values.Warn("nearby: cannot start: " + e.Message)
+            return 0
+        }
+    }
+    const lost = loop.Clone()
+    discard link.Bus().OwnNameWith("dev.sinty.Nearby", 0, fn() void capture($lost) {
+        values.Warn("nearby: lost or could not own dev.sinty.Nearby")
+        lost.Quit()
+    })
+    const ended = loop.Clone()
+    discard sinty.WatchUnixSignal(terminateSignal(), fn() void capture($ended) { ended.Quit() })
+    const stopped = loop.Clone()
+    discard sinty.WatchUnixSignal(interruptSignal(), fn() void capture($stopped) { stopped.Quit() })
+    loop.Run()
+    running.Edit(fn(&data runningService) void {
+        match data.held {
+            Some(made): made.Collab().SaveNow()
+            None: {}
+        }
+    })
+    0
+}

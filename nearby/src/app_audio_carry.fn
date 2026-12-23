@@ -1,0 +1,153 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.numeric
+import sinty.values
+import std.text as strings
+
+struct appAudioCarryData {
+    made bool
+}
+
+struct AppAudioCarry implements cells.Handle<AppAudioCarry> {
+    cell cells.Cell<appAudioCarryData>
+
+    fn Clone(self) AppAudioCarry { AppAudioCarry { cell = self.cell.Clone() } }
+
+    fn Same(self, other AppAudioCarry) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoAppAudioCarry() AppAudioCarry { AppAudioCarry { cell = cells.NullCell<appAudioCarryData>() } }
+
+fn appAudioCarryFields() appAudioCarryData {
+
+    appAudioCarryData {
+        made = true
+    }
+}
+
+fn freshAppAudioCarry() AppAudioCarry {
+
+    AppAudioCarry { cell = cells.NewCell(appAudioCarryFields()) }
+}
+
+fn NewAppAudioCarry() AppAudioCarry {
+    const made = freshAppAudioCarry()
+    made
+}
+
+fn AppAudioCarryPath() String {
+    return values.JoinPath([values.UserConfigDirectory(), "singularity", "app-audio.json"])
+}
+
+fn AppAudioCarryKeys(appId String) cells.List<String> {
+    var result = cells.TextsOf([strings.Copy(appId)])
+    const info = FindAppInfo(appId + ".desktop")
+    const exec Option<String> = .Some(info.GetExecutable()) if !info.IsNull() else .None
+    if !exec.IsNone() && !cells.IsText(exec, "") {
+        const baseName = values.BaseName(cells.OrEmpty(exec))
+        if baseName != appId {
+            result.Add(strings.Copy(baseName))
+        }
+    }
+    return result.Copy()
+}
+
+fn AppAudioCarryLoad() jsondoc.Object {
+    var failure Option<values.Fault> = .None
+    while true {
+        var text Option<String> = .None
+        const got = values.ReadFile(AppAudioCarryPath()) else fault {
+            failure = .Some(fault)
+            break
+        }
+        text = .Some(got.Text())
+        if true {
+            const got2 = jsondoc.FromText(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const node = got2.Clone()
+            if !node.IsNull() && node.GetNodeType() == jsondoc.NodeType.Object return node.GetObject()
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Debug("nearby: app audio: " + e.Message)
+        }
+        None: {}
+    }
+    return jsondoc.NewObject()
+}
+
+fn AppAudioCarryExport(appId String) String {
+    const root = AppAudioCarryLoad()
+    if !root.HasMember("apps") return ""
+    const apps = root.GetObjectMember("apps")
+    for key in AppAudioCarryKeys(appId).Items() {
+        if !apps.HasMember(key) continue
+        const source = apps.GetObjectMember(key)
+        const o = jsondoc.NewObject()
+        if source.HasMember("volume") {
+            o.SetDoubleMember("volume", source.GetDoubleMember("volume"))
+        }
+        if source.HasMember("max") {
+            o.SetDoubleMember("max", source.GetDoubleMember("max"))
+        }
+        if o.GetSize() == 0 continue
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(o)
+        return jsondoc.ToString(node, false)
+    }
+    return ""
+}
+
+fn AppAudioCarryImport(appId String, text String) void {
+    if text == "" return
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = jsondoc.FromText(text) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const node = got.Clone()
+        if node.IsNull() || node.GetNodeType() != jsondoc.NodeType.Object return
+        const carried = node.GetObject()
+        const root = AppAudioCarryLoad()
+        if !root.HasMember("apps") {
+            root.SetObjectMember("apps", jsondoc.NewObject())
+        }
+        const apps = root.GetObjectMember("apps")
+        for key in AppAudioCarryKeys(appId).Items() {
+            const target = apps.GetObjectMember(key) if apps.HasMember(key) else jsondoc.NewObject()
+            if carried.HasMember("volume") {
+                target.SetDoubleMember("volume", numeric.Clamp(carried.GetDoubleMember("volume"), 0.0, 100.0))
+            }
+            if carried.HasMember("max") {
+                target.SetDoubleMember("max", numeric.Clamp(carried.GetDoubleMember("max"), 5.0, 100.0))
+            }
+            apps.SetObjectMember(key, target)
+        }
+        const outNode = jsondoc.NewNode(jsondoc.NodeType.Object)
+        outNode.SetObject(root)
+        discard values.MakeDirectories(values.DirectoryName(AppAudioCarryPath()))
+        const done = values.WriteFile(AppAudioCarryPath(), values.OctetsOfText(jsondoc.ToString(outNode, true))) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard done
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Warn("nearby: cannot keep the volume of " + appId + ": " + e.Message)
+        }
+        None: {}
+    }
+}

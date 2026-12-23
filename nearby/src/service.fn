@@ -1,0 +1,3635 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import std.text as strings
+
+struct servicePairRequested {
+    id String
+    name String
+    code String
+}
+
+struct serviceClipboardReceived {
+    text String
+    deviceId String
+}
+
+struct serviceTransferRequested {
+    batchId String
+    deviceId String
+    summary String
+    size i64
+}
+
+struct serviceTransferProgress {
+    transferId String
+    done i64
+    total i64
+}
+
+struct serviceTransferFinished {
+    transferId String
+    ok bool
+    detail String
+}
+
+struct serviceAppArrived {
+    deviceId String
+    appId String
+}
+
+struct serviceTransferStarted {
+    transferId String
+    deviceId String
+    name String
+    size i64
+    incoming bool
+}
+
+struct serviceEdgePushed {
+    output String
+    side String
+    position f64
+    length f64
+}
+
+struct serviceEdgePressing {
+    deviceId String
+    name String
+    output String
+    side String
+    position f64
+    progress f64
+}
+
+struct serviceAppDragged {
+    deviceId String
+    appId String
+    stateValue String
+    mode String
+    output String
+    side String
+    position f64
+}
+
+struct pendingAnswerData {
+    answer Answer
+}
+
+struct PendingAnswer implements cells.Handle<PendingAnswer> {
+    cell cells.Cell<pendingAnswerData>
+
+    fn Clone(self) PendingAnswer { PendingAnswer { cell = self.cell.Clone() } }
+
+    fn Same(self, other PendingAnswer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Answer(self) Answer { cells.Read(self.cell, fn(data pendingAnswerData) Answer { data.answer.Clone() }) }
+
+    fn SetAnswer(self, value Answer) void { self.cell.Edit(fn(&data pendingAnswerData) void capture(value) { data.answer = value.Clone() }) }
+}
+
+fn NoPendingAnswer() PendingAnswer { PendingAnswer { cell = cells.NullCell<pendingAnswerData>() } }
+
+fn pendingAnswerFields() pendingAnswerData {
+
+    pendingAnswerData {
+        answer = NoAnswer()
+    }
+}
+
+fn freshPendingAnswer() PendingAnswer {
+
+    PendingAnswer { cell = cells.NewCell(pendingAnswerFields()) }
+}
+
+fn NewPendingAnswer() PendingAnswer {
+    const made = freshPendingAnswer()
+    made
+}
+
+struct weakService {
+    base weakForeignHost
+    cell cells.Weak<serviceData>
+
+    fn Clone(self) weakService { weakService { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) Service { Service { base = self.base.Get() cell = self.cell.Get() } }
+}
+
+struct serviceData {
+    config UserConfig
+    system SystemConfig
+    lan LanProvider
+    desktop Desktop
+    media LocalMedia
+    obex Obex
+    ownPublicKey values.Octets
+    devices cells.Map<String, Device>
+    batches cells.Map<String, IncomingBatch>
+    addedAddresses cells.List<String>
+    lastClipboard String
+    clipboardTime i64
+    localActive bool
+    localActiveAt i64
+    history ReceivedHistory
+    transfers cells.List<TransferInfo>
+    sintyAi SintyAi
+    screen SintyScreen
+    appMove AppMove
+    appCast AppCast
+    draggedDevice Option<String>
+    draggedApp Option<String>
+    draggedMode String
+    draggedPid i32
+    dragSerial u32
+    input InputShare
+    relays cells.Map<String, RelayClient>
+    visibility Visibility
+    owner Owner
+    bond Bond
+    protocols cells.List<ForeignProtocol>
+    foreign cells.Map<String, ForeignPeer>
+    offers cells.Map<String, IncomingOffer>
+    bonds cells.Map<String, RelayClient>
+    clipbox ClipBox
+    pendingBluetooth cells.Map<String, PendingAnswer>
+    collab Collab
+    devicesChangedEvent cells.Signal<bool>
+    deviceChangedEvent cells.Signal<String>
+    pairRequestedEvent cells.Signal<servicePairRequested>
+    clipboardReceivedEvent cells.Signal<serviceClipboardReceived>
+    transferRequestedEvent cells.Signal<serviceTransferRequested>
+    transferProgressEvent cells.Signal<serviceTransferProgress>
+    transferFinishedEvent cells.Signal<serviceTransferFinished>
+    conversationsChangedEvent cells.Signal<String>
+    mediaChangedEvent cells.Signal<String>
+    notificationsChangedEvent cells.Signal<String>
+    appArrivedEvent cells.Signal<serviceAppArrived>
+    transferStartedEvent cells.Signal<serviceTransferStarted>
+    receivedFilesChangedEvent cells.Signal<bool>
+    edgePushedEvent cells.Signal<serviceEdgePushed>
+    edgePressingEvent cells.Signal<serviceEdgePressing>
+    appDraggedEvent cells.Signal<serviceAppDragged>
+    relayChangedEvent cells.Signal<bool>
+}
+
+struct Service implements cells.Handle<Service> {
+    base ForeignHost
+    cell cells.Cell<serviceData>
+
+    fn Clone(self) Service { Service { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other Service) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Weak(self) weakService { weakService { base = self.base.Weak() cell = self.cell.Weak() } }
+
+    fn Config(self) UserConfig { cells.Read(self.cell, fn(data serviceData) UserConfig { data.config.Clone() }) }
+
+    fn SetConfig(self, value UserConfig) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.config = value.Clone() }) }
+
+    fn System(self) SystemConfig { cells.Read(self.cell, fn(data serviceData) SystemConfig { data.system.Clone() }) }
+
+    fn SetSystem(self, value SystemConfig) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.system = value.Clone() }) }
+
+    fn Lan(self) LanProvider { cells.Read(self.cell, fn(data serviceData) LanProvider { data.lan.Clone() }) }
+
+    fn SetLan(self, value LanProvider) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.lan = value.Clone() }) }
+
+    fn Desktop(self) Desktop { cells.Read(self.cell, fn(data serviceData) Desktop { data.desktop.Clone() }) }
+
+    fn SetDesktop(self, value Desktop) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.desktop = value.Clone() }) }
+
+    fn Media(self) LocalMedia { cells.Read(self.cell, fn(data serviceData) LocalMedia { data.media.Clone() }) }
+
+    fn SetMedia(self, value LocalMedia) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.media = value.Clone() }) }
+
+    fn Obex(self) Obex { cells.Read(self.cell, fn(data serviceData) Obex { data.obex.Clone() }) }
+
+    fn SetObex(self, value Obex) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.obex = value.Clone() }) }
+
+    fn OwnPublicKey(self) values.Octets { cells.Read(self.cell, fn(data serviceData) values.Octets { data.ownPublicKey.Clone() }) }
+
+    fn SetOwnPublicKey(self, value values.Octets) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.ownPublicKey = value.Clone() }) }
+
+    fn Devices(self) cells.Map<String, Device> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, Device> { data.devices.Clone() }) }
+
+    fn SetDevices(self, value cells.Map<String, Device>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.devices = value.Clone() }) }
+
+    fn Batches(self) cells.Map<String, IncomingBatch> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, IncomingBatch> { data.batches.Clone() }) }
+
+    fn SetBatches(self, value cells.Map<String, IncomingBatch>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.batches = value.Clone() }) }
+
+    fn AddedAddresses(self) cells.List<String> { cells.Read(self.cell, fn(data serviceData) cells.List<String> { data.addedAddresses.Clone() }) }
+
+    fn SetAddedAddresses(self, value cells.List<String>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.addedAddresses = value.Clone() }) }
+
+    fn LastClipboard(self) String { cells.Read(self.cell, fn(data serviceData) String { strings.Copy(data.lastClipboard) }) }
+
+    fn SetLastClipboard(self, value String) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.lastClipboard = strings.Copy(value) }) }
+
+    fn ClipboardTime(self) i64 { cells.Read(self.cell, fn(data serviceData) i64 { data.clipboardTime }) }
+
+    fn SetClipboardTime(self, value i64) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.clipboardTime = value }) }
+
+    fn LocalActive(self) bool { cells.Read(self.cell, fn(data serviceData) bool { data.localActive }) }
+
+    fn SetLocalActive(self, value bool) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.localActive = value }) }
+
+    fn LocalActiveAt(self) i64 { cells.Read(self.cell, fn(data serviceData) i64 { data.localActiveAt }) }
+
+    fn SetLocalActiveAt(self, value i64) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.localActiveAt = value }) }
+
+    fn History(self) ReceivedHistory { cells.Read(self.cell, fn(data serviceData) ReceivedHistory { data.history.Clone() }) }
+
+    fn SetHistory(self, value ReceivedHistory) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.history = value.Clone() }) }
+
+    fn Transfers(self) cells.List<TransferInfo> { cells.Read(self.cell, fn(data serviceData) cells.List<TransferInfo> { data.transfers.Clone() }) }
+
+    fn SetTransfers(self, value cells.List<TransferInfo>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.transfers = value.Clone() }) }
+
+    fn SintyAi(self) SintyAi { cells.Read(self.cell, fn(data serviceData) SintyAi { data.sintyAi.Clone() }) }
+
+    fn SetSintyAi(self, value SintyAi) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.sintyAi = value.Clone() }) }
+
+    fn Screen(self) SintyScreen { cells.Read(self.cell, fn(data serviceData) SintyScreen { data.screen.Clone() }) }
+
+    fn SetScreen(self, value SintyScreen) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.screen = value.Clone() }) }
+
+    fn AppMove(self) AppMove { cells.Read(self.cell, fn(data serviceData) AppMove { data.appMove.Clone() }) }
+
+    fn SetAppMove(self, value AppMove) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.appMove = value.Clone() }) }
+
+    fn AppCast(self) AppCast { cells.Read(self.cell, fn(data serviceData) AppCast { data.appCast.Clone() }) }
+
+    fn SetAppCast(self, value AppCast) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.appCast = value.Clone() }) }
+
+    fn DraggedDevice(self) Option<String> { cells.Read(self.cell, fn(data serviceData) Option<String> { cells.CopyOption(data.draggedDevice) }) }
+
+    fn SetDraggedDevice(self, value Option<String>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.draggedDevice = cells.CopyOption(value) }) }
+
+    fn DraggedApp(self) Option<String> { cells.Read(self.cell, fn(data serviceData) Option<String> { cells.CopyOption(data.draggedApp) }) }
+
+    fn SetDraggedApp(self, value Option<String>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.draggedApp = cells.CopyOption(value) }) }
+
+    fn DraggedMode(self) String { cells.Read(self.cell, fn(data serviceData) String { strings.Copy(data.draggedMode) }) }
+
+    fn SetDraggedMode(self, value String) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.draggedMode = strings.Copy(value) }) }
+
+    fn DraggedPid(self) i32 { cells.Read(self.cell, fn(data serviceData) i32 { data.draggedPid }) }
+
+    fn SetDraggedPid(self, value i32) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.draggedPid = value }) }
+
+    fn DragSerial(self) u32 { cells.Read(self.cell, fn(data serviceData) u32 { data.dragSerial }) }
+
+    fn SetDragSerial(self, value u32) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.dragSerial = value }) }
+
+    fn Input(self) InputShare { cells.Read(self.cell, fn(data serviceData) InputShare { data.input.Clone() }) }
+
+    fn SetInput(self, value InputShare) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.input = value.Clone() }) }
+
+    fn Relays(self) cells.Map<String, RelayClient> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, RelayClient> { data.relays.Clone() }) }
+
+    fn SetRelays(self, value cells.Map<String, RelayClient>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.relays = value.Clone() }) }
+
+    fn Visibility(self) Visibility { cells.Read(self.cell, fn(data serviceData) Visibility { data.visibility.Clone() }) }
+
+    fn SetVisibility(self, value Visibility) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.visibility = value.Clone() }) }
+
+    fn Owner(self) Owner { cells.Read(self.cell, fn(data serviceData) Owner { data.owner.Clone() }) }
+
+    fn SetOwner(self, value Owner) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.owner = value.Clone() }) }
+
+    fn Bond(self) Bond { cells.Read(self.cell, fn(data serviceData) Bond { data.bond.Clone() }) }
+
+    fn SetBond(self, value Bond) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.bond = value.Clone() }) }
+
+    fn Protocols(self) cells.List<ForeignProtocol> { cells.Read(self.cell, fn(data serviceData) cells.List<ForeignProtocol> { data.protocols.Clone() }) }
+
+    fn SetProtocols(self, value cells.List<ForeignProtocol>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.protocols = value.Clone() }) }
+
+    fn Foreign(self) cells.Map<String, ForeignPeer> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, ForeignPeer> { data.foreign.Clone() }) }
+
+    fn SetForeign(self, value cells.Map<String, ForeignPeer>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.foreign = value.Clone() }) }
+
+    fn Offers(self) cells.Map<String, IncomingOffer> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, IncomingOffer> { data.offers.Clone() }) }
+
+    fn SetOffers(self, value cells.Map<String, IncomingOffer>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.offers = value.Clone() }) }
+
+    fn Bonds(self) cells.Map<String, RelayClient> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, RelayClient> { data.bonds.Clone() }) }
+
+    fn SetBonds(self, value cells.Map<String, RelayClient>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.bonds = value.Clone() }) }
+
+    fn Clipbox(self) ClipBox { cells.Read(self.cell, fn(data serviceData) ClipBox { data.clipbox.Clone() }) }
+
+    fn SetClipbox(self, value ClipBox) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.clipbox = value.Clone() }) }
+
+    fn PendingBluetooth(self) cells.Map<String, PendingAnswer> { cells.Read(self.cell, fn(data serviceData) cells.Map<String, PendingAnswer> { data.pendingBluetooth.Clone() }) }
+
+    fn SetPendingBluetooth(self, value cells.Map<String, PendingAnswer>) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.pendingBluetooth = value.Clone() }) }
+
+    fn Collab(self) Collab { cells.Read(self.cell, fn(data serviceData) Collab { data.collab.Clone() }) }
+
+    fn SetCollab(self, value Collab) void { self.cell.Edit(fn(&data serviceData) void capture(value) { data.collab = value.Clone() }) }
+
+    fn OnDevicesChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.devicesChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitDevicesChanged(self) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.devicesChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetDevicesChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.devicesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnDeviceChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.deviceChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitDeviceChanged(self, id String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.deviceChangedEvent.Clone() }).Emit(id) }
+
+    fn ForgetDeviceChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.deviceChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPairRequested(self, $handler fn(String, String, String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<servicePairRequested> { data.pairRequestedEvent.Clone() }).Connect(fn(value servicePairRequested) void capture($handler) { handler(value.id, value.name, value.code) }) }
+
+    fn EmitPairRequested(self, id String, name String, code String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<servicePairRequested> { data.pairRequestedEvent.Clone() }).Emit(servicePairRequested { id = strings.Copy(id) name = strings.Copy(name) code = strings.Copy(code) }) }
+
+    fn ForgetPairRequested(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<servicePairRequested> { data.pairRequestedEvent.Clone() }).Disconnect(id) }
+
+    fn OnClipboardReceived(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceClipboardReceived> { data.clipboardReceivedEvent.Clone() }).Connect(fn(value serviceClipboardReceived) void capture($handler) { handler(value.text, value.deviceId) }) }
+
+    fn EmitClipboardReceived(self, text String, deviceId String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceClipboardReceived> { data.clipboardReceivedEvent.Clone() }).Emit(serviceClipboardReceived { text = strings.Copy(text) deviceId = strings.Copy(deviceId) }) }
+
+    fn ForgetClipboardReceived(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceClipboardReceived> { data.clipboardReceivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnTransferRequested(self, $handler fn(String, String, String, i64) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferRequested> { data.transferRequestedEvent.Clone() }).Connect(fn(value serviceTransferRequested) void capture($handler) { handler(value.batchId, value.deviceId, value.summary, value.size) }) }
+
+    fn EmitTransferRequested(self, batchId String, deviceId String, summary String, size i64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferRequested> { data.transferRequestedEvent.Clone() }).Emit(serviceTransferRequested { batchId = strings.Copy(batchId) deviceId = strings.Copy(deviceId) summary = strings.Copy(summary) size = size }) }
+
+    fn ForgetTransferRequested(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferRequested> { data.transferRequestedEvent.Clone() }).Disconnect(id) }
+
+    fn OnTransferProgress(self, $handler fn(String, i64, i64) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferProgress> { data.transferProgressEvent.Clone() }).Connect(fn(value serviceTransferProgress) void capture($handler) { handler(value.transferId, value.done, value.total) }) }
+
+    fn EmitTransferProgress(self, transferId String, done i64, total i64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferProgress> { data.transferProgressEvent.Clone() }).Emit(serviceTransferProgress { transferId = strings.Copy(transferId) done = done total = total }) }
+
+    fn ForgetTransferProgress(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferProgress> { data.transferProgressEvent.Clone() }).Disconnect(id) }
+
+    fn OnTransferFinished(self, $handler fn(String, bool, String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferFinished> { data.transferFinishedEvent.Clone() }).Connect(fn(value serviceTransferFinished) void capture($handler) { handler(value.transferId, value.ok, value.detail) }) }
+
+    fn EmitTransferFinished(self, transferId String, ok bool, detail String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferFinished> { data.transferFinishedEvent.Clone() }).Emit(serviceTransferFinished { transferId = strings.Copy(transferId) ok = ok detail = strings.Copy(detail) }) }
+
+    fn ForgetTransferFinished(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferFinished> { data.transferFinishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnConversationsChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.conversationsChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitConversationsChanged(self, deviceId String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.conversationsChangedEvent.Clone() }).Emit(deviceId) }
+
+    fn ForgetConversationsChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.conversationsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnMediaChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.mediaChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitMediaChanged(self, deviceId String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.mediaChangedEvent.Clone() }).Emit(deviceId) }
+
+    fn ForgetMediaChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.mediaChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotificationsChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.notificationsChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotificationsChanged(self, deviceId String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.notificationsChangedEvent.Clone() }).Emit(deviceId) }
+
+    fn ForgetNotificationsChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.notificationsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnAppArrived(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppArrived> { data.appArrivedEvent.Clone() }).Connect(fn(value serviceAppArrived) void capture($handler) { handler(value.deviceId, value.appId) }) }
+
+    fn EmitAppArrived(self, deviceId String, appId String) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppArrived> { data.appArrivedEvent.Clone() }).Emit(serviceAppArrived { deviceId = strings.Copy(deviceId) appId = strings.Copy(appId) }) }
+
+    fn ForgetAppArrived(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppArrived> { data.appArrivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnTransferStarted(self, $handler fn(String, String, String, i64, bool) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferStarted> { data.transferStartedEvent.Clone() }).Connect(fn(value serviceTransferStarted) void capture($handler) { handler(value.transferId, value.deviceId, value.name, value.size, value.incoming) }) }
+
+    fn EmitTransferStarted(self, transferId String, deviceId String, name String, size i64, incoming bool) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferStarted> { data.transferStartedEvent.Clone() }).Emit(serviceTransferStarted { transferId = strings.Copy(transferId) deviceId = strings.Copy(deviceId) name = strings.Copy(name) size = size incoming = incoming }) }
+
+    fn ForgetTransferStarted(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferStarted> { data.transferStartedEvent.Clone() }).Disconnect(id) }
+
+    fn OnReceivedFilesChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.receivedFilesChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitReceivedFilesChanged(self) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.receivedFilesChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetReceivedFilesChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.receivedFilesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnEdgePushed(self, $handler fn(String, String, f64, f64) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePushed> { data.edgePushedEvent.Clone() }).Connect(fn(value serviceEdgePushed) void capture($handler) { handler(value.output, value.side, value.position, value.length) }) }
+
+    fn EmitEdgePushed(self, output String, side String, position f64, length f64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePushed> { data.edgePushedEvent.Clone() }).Emit(serviceEdgePushed { output = strings.Copy(output) side = strings.Copy(side) position = position length = length }) }
+
+    fn ForgetEdgePushed(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePushed> { data.edgePushedEvent.Clone() }).Disconnect(id) }
+
+    fn OnEdgePressing(self, $handler fn(String, String, String, String, f64, f64) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePressing> { data.edgePressingEvent.Clone() }).Connect(fn(value serviceEdgePressing) void capture($handler) { handler(value.deviceId, value.name, value.output, value.side, value.position, value.progress) }) }
+
+    fn EmitEdgePressing(self, deviceId String, name String, output String, side String, position f64, progress f64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePressing> { data.edgePressingEvent.Clone() }).Emit(serviceEdgePressing { deviceId = strings.Copy(deviceId) name = strings.Copy(name) output = strings.Copy(output) side = strings.Copy(side) position = position progress = progress }) }
+
+    fn ForgetEdgePressing(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePressing> { data.edgePressingEvent.Clone() }).Disconnect(id) }
+
+    fn OnAppDragged(self, $handler fn(String, String, String, String, String, String, f64) void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppDragged> { data.appDraggedEvent.Clone() }).Connect(fn(value serviceAppDragged) void capture($handler) { handler(value.deviceId, value.appId, value.stateValue, value.mode, value.output, value.side, value.position) }) }
+
+    fn EmitAppDragged(self, deviceId String, appId String, stateValue String, mode String, output String, side String, position f64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppDragged> { data.appDraggedEvent.Clone() }).Emit(serviceAppDragged { deviceId = strings.Copy(deviceId) appId = strings.Copy(appId) stateValue = strings.Copy(stateValue) mode = strings.Copy(mode) output = strings.Copy(output) side = strings.Copy(side) position = position }) }
+
+    fn ForgetAppDragged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppDragged> { data.appDraggedEvent.Clone() }).Disconnect(id) }
+
+    fn OnRelayChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.relayChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitRelayChanged(self) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.relayChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetRelayChanged(self, id u64) void { cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.relayChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.devicesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.deviceChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<servicePairRequested> { data.pairRequestedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceClipboardReceived> { data.clipboardReceivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferRequested> { data.transferRequestedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferProgress> { data.transferProgressEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferFinished> { data.transferFinishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.conversationsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.mediaChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<String> { data.notificationsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppArrived> { data.appArrivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceTransferStarted> { data.transferStartedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.receivedFilesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePushed> { data.edgePushedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceEdgePressing> { data.edgePressingEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<serviceAppDragged> { data.appDraggedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data serviceData) cells.Signal<bool> { data.relayChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IdValue(self) String {
+        return self.Config().DeviceId()
+    }
+
+    fn Name(self) String {
+        return self.Config().DeviceName()
+    }
+
+    fn SetName(self, valueValue String) void {
+        const n = PacketFilterName(.Some(strings.Copy(valueValue)))
+        if n == "" || n == self.Config().DeviceName() return
+        self.Config().SetDeviceName(strings.Copy(n))
+        self.Save()
+        if !self.Lan().Mdns().IsNull() {
+            self.Lan().Mdns().SetDeviceName(strings.Copy(n))
+        }
+        self.RefreshDiscovery()
+    }
+
+    fn Discoverable(self) bool {
+        return self.Visibility().ContactsValue()
+    }
+
+    fn SetDiscoverable(self, valueValue bool) void {
+        if valueValue == self.Visibility().ContactsValue() return
+        discard self.Visibility().ApplyMode(VisibilityEveryone() if valueValue else VisibilityDevices())
+    }
+
+    fn VisibilityMode(self) String {
+        return self.Visibility().Mode()
+    }
+
+    fn VisibleUntil(self) i64 {
+        return self.Visibility().EveryoneUntil()
+    }
+
+    fn SignedIn(self) bool {
+        return self.Owner().Hash() != ""
+    }
+
+    fn AccountClipboard(self) bool {
+        return self.Config().AccountClipboard()
+    }
+
+    fn SetAccountClipboard(self, valueValue bool) void {
+        if valueValue == self.Config().AccountClipboard() return
+        self.Config().SetAccountClipboard(valueValue)
+        self.Save()
+        self.RefreshClipbox()
+    }
+
+    fn ClipboardMinutes(self) i32 {
+        return self.Config().ClipboardMinutes()
+    }
+
+    fn SetClipboardMinutes(self, valueValue i32) void {
+        const v = numeric.ClampInt(valueValue, 1, 24 * 60)
+        if v == self.Config().ClipboardMinutes() return
+        self.Config().SetClipboardMinutes(v)
+        self.Save()
+    }
+
+    fn ClipboardSynced(self) bool {
+        return !self.Clipbox().IsNull() && self.Clipbox().Connected()
+    }
+
+    fn ReceiveFolder(self) String {
+        return self.Config().ReceiveFolder()
+    }
+
+    fn SetReceiveFolder(self, valueValue String) void {
+        if valueValue == "" || valueValue == self.Config().ReceiveFolder() return
+        self.Config().SetReceiveFolder(strings.Copy(valueValue))
+        self.Obex().SetReceiveFolder(strings.Copy(valueValue))
+        self.Save()
+    }
+
+    fn DefaultRelay(self) String {
+        return self.System().Relay() if self.System().Relay() != "" else DefaultRelay()
+    }
+
+    fn RelaySetting(self) String {
+        return self.Config().Relay()
+    }
+
+    fn SetRelaySetting(self, valueValue String) void {
+        const v = cells.Strip(valueValue)
+        if v != "" && v != ServiceRelayOff() && !RelayClientValidUrl(v) return
+        if v == self.Config().Relay() return
+        self.Config().SetRelay(strings.Copy(v))
+        self.Save()
+        for r in self.Relays().Values().Items() {
+            r.Stop()
+        }
+        self.Relays().Clear()
+        self.RefreshRelays()
+        self.Collab().Net().RelayChanged()
+        self.EmitRelayChanged()
+    }
+
+    fn RelayAddress(self) String {
+        if self.Config().Relay() == ServiceRelayOff() return ""
+        const url = self.Config().Relay() if self.Config().Relay() != "" else self.DefaultRelay()
+        return strings.Copy(url) if RelayClientValidUrl(url) else ""
+    }
+
+    fn BluetoothAvailable(self) bool {
+        return self.Obex().Available()
+    }
+
+    fn Port(self) i32 {
+        return self.Lan().TcpPort()
+    }
+
+    fn RunCommandsAllowed(self) bool {
+        return self.System().AllowRunCommands()
+    }
+
+    fn ApplyVisibility(self, mode String) Result<bool, values.Fault> {
+        if !self.Visibility().ApplyMode(mode) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "Unknown visibility %s"), mode)))
+        }
+        .Ok(true)
+    }
+
+    fn OwnCertificate(self) Result<streams.Certificate, values.Fault> {
+        const got = TlsOwnCertificate(self.Config()) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn CollabDevices(self) cells.List<Device> {
+        return self.Devices().Values()
+    }
+
+    fn CollabDevice(self, id String) Device {
+        return values.ValueOr<Device>(self.Devices().Get(id), NoDevice())
+    }
+
+    fn CollabSend(self, d Device, p Packet) void {
+        self.Send(d, p)
+    }
+
+    fn CollabCapabilitiesChanged(self) void {
+        self.RefreshDiscovery()
+    }
+
+    fn CollabNotify(self, summary String, body String) void {
+        const owner = self.Clone()
+        const summary2 = strings.Copy(summary)
+        const body2 = strings.Copy(body)
+        fibers.Start(fn() void capture($owner, $summary2, $body2) {
+            discard owner.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), summary2, body2, cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    }
+
+    fn CollabAsk(self, summary String, body String, answer NotificationAction) void {
+        const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        hints.Set("urgency", VariantByte(2))
+        const owner = self.Clone()
+        const summary2 = strings.Copy(summary)
+        const body2 = strings.Copy(body)
+        const hints2 = hints.Clone()
+        const answer2 = answer.Clone()
+        fibers.Start(fn() void capture($owner, $summary2, $body2, $hints2, $answer2) {
+            discard owner.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), summary2, body2, cells.TextsOf(["accept", i18n.TrIn("singularity-nearby", "Accept"), "decline", i18n.TrIn("singularity-nearby", "Decline")]), hints2, 0, answer2, NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    }
+
+    fn Start(self) Result<bool, values.Fault> {
+        self.Visibility().Start()
+        self.Owner().Start()
+        const done = self.Lan().Start() else fault { return .Err(fault) }
+        discard done
+        if !self.Lan().Mdns().IsNull() {
+            self.Lan().Mdns().SetDeviceName(self.PublicName())
+        }
+        self.Input().Refresh()
+        self.RefreshRelays()
+        self.RefreshBonds()
+        self.RefreshClipbox()
+        self.Collab().Net().Start()
+        self.Lan().SetDiscoverable(self.Visibility().ContactsValue())
+        self.StartProtocols()
+        self.RefreshDiscovery()
+        const owner = self.Clone()
+        discard sit.AddTimeoutSeconds(0, 20, fn() bool capture($owner) {
+            var gone = false
+            for key in owner.Foreign().Keys().Copy().Items() {
+                if !values.ValueOr<ForeignPeer>(owner.Foreign().Get(key), NoForeignPeer()).Stale() continue
+                discard owner.Foreign().Unset(key)
+                gone = true
+            }
+            if gone {
+                owner.EmitDevicesChanged()
+            }
+            return true
+        })
+        const owner2 = self.Clone()
+        discard sit.AddTimeoutSeconds(0, 30, fn() bool capture($owner2) {
+            var paired = false
+            for d in owner2.Devices().Values().Items() {
+                if d.Paired() {
+                    paired = true
+                }
+            }
+            if owner2.Visibility().ContactsValue() || paired {
+                owner2.RefreshDiscovery()
+            }
+            return true
+        })
+        const owner3 = self.Clone()
+        sinty.OnNetworkChanged(fn(available bool) void capture($owner3) {
+            if available {
+                owner3.RefreshDiscovery()
+            }
+        })
+        .Ok(true)
+    }
+
+    fn Save(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Config().Save() else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot save settings: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn PublicName(self) String {
+        return self.Config().DeviceName() if self.Visibility().EveryoneValue() || !self.Visibility().ContactsValue() else i18n.TrIn("singularity-nearby", "Sinty Device")
+    }
+
+    fn BuildPublicIdentity(self) Packet {
+        const p = self.BuildIdentity()
+        discard p.SetString("deviceName", self.PublicName())
+        return p
+    }
+
+    fn BuildIdentity(self) Packet {
+        const p = NewPacket(PacketIdentity(), jsondoc.NoObject())
+        discard p.SetString("deviceId", self.Config().DeviceId())
+        discard p.SetString("deviceName", self.Config().DeviceName())
+        discard p.SetString("sintyVisibility", self.Visibility().Mode() if !self.Visibility().IsNull() else VisibilityContacts())
+        if !self.Owner().IsNull() && self.Owner().Hash() != "" {
+            discard p.SetString("sintyOwner", self.Owner().Hash())
+        }
+        discard p.SetString("deviceType", self.System().ResolvedDeviceType())
+        discard p.SetInt("protocolVersion", i64.From(PacketProtocolVersion()))
+        discard p.SetStrv("incomingCapabilities", cells.TextsOf([PacketPing(), PacketShare(), PacketShareUpdate(), PacketClipboard(), PacketClipboardConnect(), PacketNotification(), PacketBattery(), PacketBatteryRequest(), PacketFindmyphone(), PacketSmsMessages(), PacketMpris(), PacketMprisRequest(), PacketRuncommandRequest(), PacketPresence()]))
+        discard p.SetStrv("incomingCapabilities", ServiceAppendAll(p.GetStrv("incomingCapabilities"), SintyAiIncoming()))
+        discard p.SetStrv("incomingCapabilities", ServiceAppendAll(p.GetStrv("incomingCapabilities"), BondCapabilities()))
+        if !self.Screen().IsNull() {
+            discard p.SetStrv("incomingCapabilities", ServiceAppendAll(p.GetStrv("incomingCapabilities"), self.Screen().Incoming()))
+        }
+        if !self.AppMove().IsNull() {
+            discard p.SetStrv("incomingCapabilities", ServiceAppendAll(p.GetStrv("incomingCapabilities"), self.AppMove().Capabilities()))
+        }
+        if !self.AppCast().IsNull() {
+            discard p.SetStrv("incomingCapabilities", ServiceAppendAll(p.GetStrv("incomingCapabilities"), self.AppCast().Capabilities()))
+        }
+        if !self.Collab().IsNull() && self.Collab().Enabled() {
+            discard p.SetStrv("incomingCapabilities", ServiceAppend(p.GetStrv("incomingCapabilities"), LanTransportPacket()))
+        }
+        discard p.SetStrv("outgoingCapabilities", cells.TextsOf([PacketPing(), PacketShare(), PacketClipboard(), PacketClipboardConnect(), PacketNotificationRequest(), PacketNotificationReply(), PacketNotificationAction(), PacketBattery(), PacketBatteryRequest(), PacketFindmyphone(), PacketSmsRequest(), PacketSmsConversations(), PacketSmsConversation(), PacketMpris(), PacketMprisRequest(), PacketRuncommand(), PacketPresence()]))
+        discard p.SetStrv("outgoingCapabilities", ServiceAppendAll(p.GetStrv("outgoingCapabilities"), SintyAiOutgoing()))
+        discard p.SetStrv("outgoingCapabilities", ServiceAppendAll(p.GetStrv("outgoingCapabilities"), BondCapabilities()))
+        if !self.Screen().IsNull() {
+            discard p.SetStrv("outgoingCapabilities", ServiceAppendAll(p.GetStrv("outgoingCapabilities"), self.Screen().Outgoing()))
+        }
+        if !self.AppMove().IsNull() {
+            discard p.SetStrv("outgoingCapabilities", ServiceAppendAll(p.GetStrv("outgoingCapabilities"), self.AppMove().Capabilities()))
+        }
+        if !self.AppCast().IsNull() {
+            discard p.SetStrv("outgoingCapabilities", ServiceAppendAll(p.GetStrv("outgoingCapabilities"), self.AppCast().Capabilities()))
+        }
+        if !self.Collab().IsNull() && self.Collab().Enabled() {
+            discard p.SetStrv("outgoingCapabilities", ServiceAppend(p.GetStrv("outgoingCapabilities"), LanTransportPacket()))
+        }
+        return p
+    }
+
+    fn RefreshDiscovery(self) void {
+        var unicast = cells.Texts()
+        for a in self.System().ExtraAddresses().Items() {
+            unicast.Add(strings.Copy(a))
+        }
+        for a2 in self.AddedAddresses().Items() {
+            unicast.Add(strings.Copy(a2))
+        }
+        const now = values.MonotonicMicros()
+        for d in self.Devices().Values().Items() {
+            if !d.Paired() || d.Address() == "" continue
+            if !d.Reachable() || now - d.Link().LastActivity() > i64.From(ServiceIdleLink()) * 1000000 {
+                unicast.Add(d.Address())
+            }
+        }
+        self.Lan().Broadcast(self.Visibility().ContactsValue(), unicast)
+    }
+
+    fn OnLink(self, link Link) void {
+        const d = values.NewVar<Device>(values.ValueOr<Device>(self.Devices().Get(link.DeviceId()), NoDevice()), fn(value Device) Device { value.Clone() })
+        if d.Get().IsNull() {
+            d.Set(NewDevice(link.DeviceId()))
+            self.Devices().Set(link.DeviceId(), d.Get())
+        }
+        if link.Relayed() && !d.Get().Link().IsNull() && !d.Get().Link().Same(link) && !d.Get().Link().Relayed() && d.Get().Link().Open() {
+            link.Close()
+            return
+        }
+        if !d.Get().Link().IsNull() && !d.Get().Link().Same(link) {
+            const old = d.Get().Link()
+            d.Get().SetLink(NoLink())
+            old.Close()
+        }
+        d.Get().ApplyIdentity(link.Identity())
+        if !d.Get().Paired() && d.Get().Visibility() == VisibilityContacts() && !self.Visibility().EveryoneValue() && !self.Owner().IsContact(d.Get().OwnerHash()) {
+            link.Close()
+            if !d.Get().Paired() {
+                discard self.Devices().Unset(d.Get().IdValue())
+            }
+            return
+        }
+        d.Get().SetContactName(cells.Or(self.Owner().ContactName(d.Get().OwnerHash()), "") if !d.Get().Paired() && d.Get().OwnerHash() != "" else "")
+        d.Get().SetLink(link.Clone())
+        if !d.Get().Record().IsNull() && d.Get().OwnerHash() != "" && d.Get().Record().OwnerHash() != d.Get().OwnerHash() {
+            d.Get().Record().SetOwnerHash(d.Get().OwnerHash())
+            self.Save()
+        }
+        if !link.Relayed() {
+            d.Get().SetAddress(link.Address().ToText())
+        }
+        if !d.Get().Record().IsNull() && !link.Relayed() {
+            d.Get().Record().SetName(d.Get().Name())
+            d.Get().Record().SetDeviceType(d.Get().DeviceType())
+            d.Get().Record().SetProtocolVersion(d.Get().ProtocolVersion())
+            d.Get().Record().SetLastAddress(d.Get().Address())
+            self.Save()
+        }
+        const packetHandler = values.NewVar<u64>(0, fn(value u64) u64 { value })
+        const closedHandler = values.NewVar<u64>(0, fn(value u64) u64 { value })
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        packetHandler.Set(link.OnPacketReceived(fn(p Packet) void capture($owner, $d2) {
+            owner.OnPacket(d2.Get(), p)
+        }))
+        const link2 = link.Clone()
+        const packetHandler2 = packetHandler.Clone()
+        const closedHandler2 = closedHandler.Clone()
+        const d3 = d.Clone()
+        const owner2 = self.Clone()
+        closedHandler.Set(link.OnClosed(fn() void capture($link2, $packetHandler2, $closedHandler2, $d3, $owner2) {
+            link2.DisconnectHandler(packetHandler2.Get())
+            link2.DisconnectHandler(closedHandler2.Get())
+            if !d3.Get().Link().Same(link2) return
+            d3.Get().SetLink(NoLink())
+            owner2.Bond().Forget(d3.Get())
+            owner2.AppMove().Forget(d3.Get())
+            owner2.AppCast().Forget(d3.Get())
+            if d3.Get().PairState() == PairState.Requested || d3.Get().PairState() == PairState.Incoming {
+                owner2.EndPairing(d3.Get(), PairState.None)
+            }
+            for n in d3.Get().Notifications().Values().Items() {
+                owner2.Desktop().Close(n.LocalId())
+            }
+            d3.Get().Notifications().Clear()
+            d3.Get().Players().Clear()
+            d3.Get().SetInUse(false)
+            if !d3.Get().Paired() {
+                discard owner2.Devices().Unset(d3.Get().IdValue())
+            }
+            if d3.Get().Paired() {
+                owner2.RefreshBonds()
+            }
+            owner2.EmitNotificationsChanged(d3.Get().IdValue())
+            owner2.EmitDevicesChanged()
+            owner2.Collab().EmitPeopleChanged()
+        }))
+        if d.Get().Paired() {
+            self.OnConnected(d.Get())
+        }
+        if d.Get().Paired() {
+            self.RefreshBonds()
+        }
+        self.EmitDevicesChanged()
+        if d.Get().Paired() && !link.Relayed() {
+            self.Collab().LanConnected(d.Get().IdValue())
+        }
+    }
+
+    fn Send(self, d Device, p Packet) void {
+        if d.Link().IsNull() return
+        if d.Link().Relayed() && !ServiceRelayAllows(p) return
+        d.Link().Send(p)
+    }
+
+    fn OnConnected(self, d Device) void {
+        if d.PluginEnabled("battery", self.System()) {
+            self.SendBattery(d)
+            self.Send(d, NewPacket(PacketBatteryRequest(), jsondoc.NoObject()).SetBool("request", true))
+        }
+        if d.PluginEnabled("clipboard", self.System()) && self.LastClipboard() != "" {
+            self.Send(d, NewPacket(PacketClipboardConnect(), jsondoc.NoObject()).SetString("content", self.LastClipboard()).SetInt("timestamp", self.ClipboardTime()))
+        }
+        if d.PluginEnabled("notifications", self.System()) {
+            self.Send(d, NewPacket(PacketNotificationRequest(), jsondoc.NoObject()).SetBool("request", true))
+        }
+        self.SendPresence(d)
+        if d.PluginEnabled("mpris", self.System()) {
+            self.Send(d, NewPacket(PacketMprisRequest(), jsondoc.NoObject()).SetBool("requestPlayerList", true))
+        }
+        if d.PluginEnabled("runcommand", self.System()) {
+            self.SendCommands(d)
+        }
+        if d.PluginEnabled(SintyAiPlugin(), self.System()) {
+            if !d.Link().Relayed() {
+                self.ShareRoom(d)
+            }
+            self.SintyAi().Connected(d)
+        }
+        if !d.Link().Relayed() {
+            self.ShareBond(d)
+        }
+        self.ShareClipboardKey(d)
+    }
+
+    fn IsOwn(self, d Device) bool {
+        return d.Paired() && self.Owner().Hash() != "" && d.OwnerHash() == self.Owner().Hash()
+    }
+
+    fn ShareBond(self, d Device) void {
+        if d.Record().IsNull() || !BondSupportedBy(d.Incoming()) return
+        if strings.Compare(self.Config().DeviceId(), d.IdValue()) > 0 return
+        if d.Record().BondSecret() == "" {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = ServiceRandomSecret() else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                d.Record().SetBondSecret(strings.Copy(got))
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("nearby: no randomness for the bond: " + e.Message)
+                    return
+                }
+                None: {}
+            }
+            self.Save()
+        }
+        self.Send(d, NewPacket(BondRoom(), jsondoc.NoObject()).SetString("secret", d.Record().BondSecret()))
+    }
+
+    fn ShareClipboardKey(self, d Device) void {
+        if !self.IsOwn(d) || !BondSupportedBy(d.Incoming()) return
+        if self.Config().ClipboardKey() == "" {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = ServiceRandomSecret() else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                self.Config().SetClipboardKey(strings.Copy(got))
+                break
+            }
+            match failure {
+                Some(e): {
+                    return
+                }
+                None: {}
+            }
+            self.Config().SetClipboardKeyCreated(values.RealMicros() / 1000)
+            self.Save()
+            self.RefreshClipbox()
+        }
+        self.Send(d, NewPacket(BondClipkey(), jsondoc.NoObject()).SetString("key", self.Config().ClipboardKey()).SetInt("created", self.Config().ClipboardKeyCreated()))
+    }
+
+    fn HandleBondControl(self, d Device, p Packet) void {
+        if p.PacketType() == BondRoom() {
+            const secret = p.GetString("secret", .Some(""))
+            if d.Record().IsNull() || values.DecodeBase64(cells.OrEmpty(secret)).Size() != 32 || strings.Compare(d.IdValue(), self.Config().DeviceId()) > 0 return
+            if cells.IsText(secret, d.Record().BondSecret()) return
+            d.Record().SetBondSecret(cells.OrEmpty(secret))
+            self.Save()
+            self.RefreshBonds()
+            return
+        }
+        if p.PacketType() == BondClipkey() {
+            if !self.IsOwn(d) return
+            const key = p.GetString("key", .Some(""))
+            const created = p.GetInt("created", 0)
+            if ClipBoxDecodeKey(cells.OrEmpty(key)).IsNull() || created <= 0 return
+            const adopt = self.Config().ClipboardKey() == "" || created < self.Config().ClipboardKeyCreated() || created == self.Config().ClipboardKeyCreated() && strings.Compare(cells.OrEmpty(key), self.Config().ClipboardKey()) < 0
+            if !adopt {
+                if !cells.IsText(key, self.Config().ClipboardKey()) {
+                    self.ShareClipboardKey(d)
+                }
+                return
+            }
+            self.Config().SetClipboardKey(cells.OrEmpty(key))
+            self.Config().SetClipboardKeyCreated(created)
+            self.Save()
+            self.RefreshClipbox()
+            for other in self.Devices().Values().Items() {
+                if !other.Same(d) && other.Reachable() {
+                    self.ShareClipboardKey(other)
+                }
+            }
+            return
+        }
+        self.Bond().Handle(d, p)
+    }
+
+    fn RefreshBonds(self) void {
+        const wanted = cells.TextSet()
+        if self.RelayAddress() != "" {
+            for r in self.Config().Trusted().Values().Items() {
+                if r.BondSecret() == "" continue
+                const d = values.ValueOr<Device>(self.Devices().Get(r.IdValue()), NoDevice())
+                if !d.IsNull() && d.Reachable() && !d.Relayed() continue
+                discard wanted.Add(r.IdValue())
+                if self.Bonds().Has(r.IdValue()) continue
+                const relay = NewRelayClient(r.IdValue(), self.RelayAddress(), r.BondSecret(), BondRoomLabel(), "bond")
+                const id = r.IdValue()
+                const owner2 = self.Clone()
+                const id3 = strings.Copy(id)
+                discard relay.OnStreamReady(fn(stream streams.IOStream) void capture($owner2, $id3) {
+                    const rec = values.ValueOr<DeviceRecord>(owner2.Config().Trusted().Get(id3), NoDeviceRecord())
+                    if rec.IsNull() return
+                    const owner = owner2.Clone()
+                    const stream2 = stream.Clone()
+                    const id2 = strings.Copy(id3)
+                    const rec2 = rec.Clone()
+                    fibers.Start(fn() void capture($owner, $stream2, $id2, $rec2) {
+                        owner.Lan().Relayed(stream2, id2, rec2.ProtocolVersion(), strings.Compare(owner.Config().DeviceId(), strings.Copy(id2)) < 0)
+                    })
+                })
+                self.Bonds().Set(r.IdValue(), relay.Clone())
+                relay.Start()
+            }
+        }
+        for id in self.Bonds().Keys().Copy().Items() {
+            if wanted.Has(id) continue
+            values.ValueOr<RelayClient>(self.Bonds().Get(id), NoRelayClient()).Stop()
+            discard self.Bonds().Unset(id)
+        }
+    }
+
+    fn RefreshClipbox(self) void {
+        const key = ClipBoxDecodeKey(self.Config().ClipboardKey())
+        const want = self.Config().AccountClipboard() && !key.IsNull() && self.RelayAddress() != "" && self.Owner().Hash() != ""
+        if !self.Clipbox().IsNull() && (!want || self.Clipbox().BaseUrl() != self.RelayAddress() || self.Clipbox().Key().Compare(key) != 0) {
+            self.Clipbox().Stop()
+            self.SetClipbox(NoClipBox())
+        }
+        if want && self.Clipbox().IsNull() {
+            self.SetClipbox(NewClipBox(self.RelayAddress(), key, self.Config().DeviceId()))
+            const owner = self.Clone()
+            discard self.Clipbox().OnReceived(fn(text String, from String, stamp i64) void capture($owner) {
+                if strings.Equal(text, owner.LastClipboard()) return
+                owner.SetLastClipboard(strings.Copy(text))
+                owner.SetClipboardTime(stamp)
+                owner.EmitClipboardReceived(text, "account")
+            })
+            const owner2 = self.Clone()
+            self.Clipbox().Start()
+        }
+    }
+
+    fn OnVisibilityChanged(self) void {
+        if !self.Lan().Mdns().IsNull() {
+            self.Lan().Mdns().SetDeviceName(self.PublicName())
+        }
+        self.Lan().SetDiscoverable(self.Visibility().ContactsValue())
+        for p in self.Protocols().Items() {
+            p.VisibilityChanged()
+        }
+        if !self.Visibility().EveryoneValue() {
+            for key in self.Offers().Keys().Copy().Items() {
+                const o = values.ValueOr<IncomingOffer>(self.Offers().Get(key), NoIncomingOffer())
+                if o.Protocol() != "bond" && o.Decision() == Decision.Undecided {
+                    o.Decide(false)
+                }
+            }
+        }
+        self.RefreshDiscovery()
+        self.EmitDevicesChanged()
+    }
+
+    fn StartProtocols(self) void {
+        var cert = streams.NoCertificate()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = TlsOwnCertificate(self.Config()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            cert = got.Clone()
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: no certificate for other protocols: " + e.Message)
+                return
+            }
+            None: {}
+        }
+        if self.System().Protocols().Contains("localsend") {
+            const ls = NewLocalSend(self.base, cert, self.System().LocalsendPort(), self.System().LocalsendGroup())
+            if ls.Start() {
+                self.Protocols().Add(ls.base.Clone())
+            }
+        }
+        if self.System().Protocols().Contains("quickshare") {
+            const qs = NewQuickShare(self.base, self.System().QuicksharePort())
+            if qs.Start() {
+                self.Protocols().Add(qs.base.Clone())
+            }
+        }
+    }
+
+    fn ProtocolOf(self, peer ForeignPeer) ForeignProtocol {
+        for p in self.Protocols().Items() {
+            if p.IdValue() == peer.Protocol() return p.Clone()
+        }
+        return NoForeignProtocol()
+    }
+
+    fn OwnName(self) String {
+        return self.Config().DeviceName()
+    }
+
+    fn OwnType(self) String {
+        return self.System().ResolvedDeviceType()
+    }
+
+    fn OwnId(self) String {
+        return self.Config().DeviceId()
+    }
+
+    fn VisibleToEveryone(self) bool {
+        return self.Visibility().EveryoneValue()
+    }
+
+    fn PeerSeen(self, peer ForeignPeer) void {
+        const fresh = !self.Foreign().Has(peer.IdValue())
+        self.Foreign().Set(peer.IdValue(), peer.Clone())
+        if fresh {
+            self.EmitDevicesChanged()
+        } else {
+            self.EmitDeviceChanged(peer.IdValue())
+        }
+    }
+
+    fn Offer(self, o IncomingOffer) void {
+        if o.Protocol() != "bond" && !self.Visibility().EveryoneValue() || !self.Visibility().OwnDevices() {
+            o.Decide(false)
+            return
+        }
+        self.Offers().Set(o.IdValue(), o.Clone())
+        for f in o.Files().Items() {
+            const info = self.Track(f.IdValue(), o.DeviceId(), f.Filename(), f.Size(), true)
+            info.SetBatch(o.IdValue())
+            info.SetState("waiting")
+            self.EmitTransferStarted(f.IdValue(), o.DeviceId(), f.Filename(), f.Size(), true)
+        }
+        const summary = o.Summary()
+        self.EmitTransferRequested(o.IdValue(), o.DeviceId(), summary, o.TotalSize())
+        const detail = values.NewTextVar(summary + ", " + gio.FormatSize(values.UlongOfI64(o.TotalSize())) if o.Files().Size() > 0 && o.TotalSize() > 0 else strings.Copy(summary))
+        if o.Pin() != "" {
+            detail.Set(i18n.Fill2(i18n.TrIn("singularity-nearby", "%s\nCode %s"), detail.Get(), o.Pin()))
+        }
+        const title = i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Wants to Send You Files"), o.Sender()) if o.Files().Size() > 0 else i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Wants to Send You Text"), o.Sender())
+        const nid = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const closed = values.NewFlagVar(false)
+        const o2 = o.Clone()
+        const guard = sit.AddTimeoutSeconds(0, 600, fn() bool capture($o2) {
+            o2.Decide(false)
+            return false
+        })
+        const closed2 = closed.Clone()
+        const nid2 = nid.Clone()
+        const owner = self.Clone()
+        const o3 = o.Clone()
+        discard o.OnDecided(fn() void capture(guard, $closed2, $nid2, $owner, $o3) {
+            discard sit.RemoveSource(guard)
+            closed2.Set(true)
+            if nid2.Get() != 0 {
+                owner.Desktop().Close(nid2.Get())
+            }
+            discard owner.Offers().Unset(o3.IdValue())
+            for f2 in o3.Files().Items() {
+                const info = owner.FindTransfer(f2.IdValue())
+                if info.IsNull() || info.State() != "waiting" continue
+                if o3.Decision() == Decision.Accepted {
+                    info.SetState("running")
+                } else {
+                    owner.EmitTransferFinished(f2.IdValue(), false, i18n.TrIn("singularity-nearby", "Declined"))
+                }
+            }
+        })
+        const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        hints.Set("urgency", VariantByte(2))
+        const owner2 = self.Clone()
+        const o6 = o.Clone()
+        const title2 = strings.Copy(title)
+        const detail2 = detail.Clone()
+        const hints2 = hints.Clone()
+        const nid3 = nid.Clone()
+        const closed3 = closed.Clone()
+        fibers.Start(fn() void capture($owner2, $o6, $title2, $detail2, $hints2, $nid3, $closed3) {
+            const o4 = o6.Clone()
+            const o5 = o6.Clone()
+            const outcome = owner2.Desktop().SendNotification(o6.Sender(), DesktopAppId(), title2, detail2.Get(), cells.TextsOf(["accept", i18n.TrIn("singularity-nearby", "Accept"), "decline", i18n.TrIn("singularity-nearby", "Decline")]), hints2, 0, NewNotificationAction(fn(actionValue String) void capture($o4) {
+                o4.Decide(actionValue == "accept")
+            }), NoNotificationReply(), NewNotificationClosed(fn(reason u32) void capture($o5) {
+                if reason == 2 {
+                    o5.Decide(false)
+                }
+            }), 0)
+            nid3.Set(outcome)
+            if closed3.Get() {
+                owner2.Desktop().Close(nid3.Get())
+            }
+        })
+    }
+
+    fn OfferProgress(self, o IncomingOffer, f IncomingFile, done i64) void {
+        self.EmitTransferProgress(f.IdValue(), done, f.Size())
+    }
+
+    fn OfferFileDone(self, o IncomingOffer, f IncomingFile, ok bool, detail String) void {
+        if !ok {
+            self.EmitTransferFinished(f.IdValue(), false, detail)
+            return
+        }
+        self.FinalizeInto(f, o.DeviceId(), o.Sender())
+    }
+
+    fn OfferText(self, o IncomingOffer) void {
+        const text = o.Text()
+        const isUrl = !platform.UriPeekScheme(text).IsNone() && ServiceOpenableSchemes().Contains(cells.OrEmpty(platform.UriPeekScheme(text))) && !strings.Contains(text, " ")
+        const actions = cells.TextsOf(["open", i18n.TrIn("singularity-nearby", "Open"), "copy", i18n.TrIn("singularity-nearby", "Copy")]) if isUrl else cells.TextsOf(["copy", i18n.TrIn("singularity-nearby", "Copy")])
+        const owner2 = self.Clone()
+        const o3 = o.Clone()
+        const text3 = strings.Copy(text)
+        const actions2 = actions.Clone()
+        fibers.Start(fn() void capture($owner2, $o3, isUrl, $text3, $actions2) {
+            const text2 = strings.Copy(text3)
+            const owner = owner2.Clone()
+            const o2 = o3.Clone()
+            discard owner2.Desktop().SendNotification(o3.Sender(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Link from %s"), o3.Sender()) if isUrl else i18n.Fill1(i18n.TrIn("singularity-nearby", "Text from %s"), o3.Sender()), text3, actions2, cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($text2, $owner, $o2) {
+                if actionValue == "open" {
+                    DesktopOpenUri(text2)
+                } else {
+                    if actionValue == "copy" {
+                        owner.SetLastClipboard(strings.Copy(text2))
+                        owner.EmitClipboardReceived(text2, o2.DeviceId())
+                    }
+                }
+            }), NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    }
+
+    fn StrangerAllowed(self, d Device) bool {
+        if !d.Reachable() return false
+        if self.Visibility().EveryoneValue() return true
+        return self.Visibility().ContactsValue() && self.Owner().IsContact(d.OwnerHash())
+    }
+
+    fn Scan(self) Result<bool, values.Fault> {
+        for p in self.Protocols().Items() {
+            p.Scan()
+        }
+        self.RefreshDiscovery()
+        .Ok(true)
+    }
+
+    fn ShareRoom(self, d Device) void {
+        if d.Record().RoomSecret() == "" {
+            const raw = values.NewOctets(32)
+            var failure Option<values.Fault> = .None
+            while true {
+                var got u64 = 0
+                const got2 = streams.OpenFile(cells.OrEmpty(platform.FileForPath("/dev/urandom").GetPath())) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                var count i64 = 0
+                const got3 = got2.ReadAll(raw, &count, streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                got = values.UlongOfI64(count)
+                if got != values.UlongOfI32(raw.Size()) return
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("nearby: no randomness for the relay room: " + e.Message)
+                    return
+                }
+                None: {}
+            }
+            d.Record().SetRoomSecret(values.EncodeBase64(raw))
+            self.Save()
+            self.RefreshRelays()
+        }
+        self.Send(d, NewPacket(SintyAiRoom(), jsondoc.NoObject()).SetString("secret", d.Record().RoomSecret()))
+    }
+
+    fn RefreshRelays(self) void {
+        const wanted = cells.TextSet()
+        if self.RelayAddress() != "" {
+            for r in self.Config().Trusted().Values().Items() {
+                if r.RoomSecret() == "" || !r.EnabledPlugins().Contains(SintyAiPlugin()) continue
+                discard wanted.Add(r.IdValue())
+                if self.Relays().Has(r.IdValue()) continue
+                const relay = NewRelayClient(r.IdValue(), self.RelayAddress(), r.RoomSecret(), RelayClientRoomLabel(), "desktop")
+                const id = r.IdValue()
+                const owner2 = self.Clone()
+                const id3 = strings.Copy(id)
+                discard relay.OnStreamReady(fn(stream streams.IOStream) void capture($owner2, $id3) {
+                    const rec = values.ValueOr<DeviceRecord>(owner2.Config().Trusted().Get(id3), NoDeviceRecord())
+                    if rec.IsNull() return
+                    const owner = owner2.Clone()
+                    const stream2 = stream.Clone()
+                    const id2 = strings.Copy(id3)
+                    const rec2 = rec.Clone()
+                    fibers.Start(fn() void capture($owner, $stream2, $id2, $rec2) {
+                        owner.Lan().Relayed(stream2, id2, rec2.ProtocolVersion(), false)
+                    })
+                })
+                self.Relays().Set(r.IdValue(), relay.Clone())
+                relay.Start()
+            }
+        }
+        for id in self.Relays().Keys().Copy().Items() {
+            if wanted.Has(id) continue
+            values.ValueOr<RelayClient>(self.Relays().Get(id), NoRelayClient()).Stop()
+            discard self.Relays().Unset(id)
+        }
+    }
+
+    fn SendBattery(self, d Device) void {
+        var charging = false
+        const level = DesktopBatteryLevel(&charging)
+        if level < 0 return
+        self.Send(d, NewPacket(PacketBattery(), jsondoc.NoObject()).SetInt("currentCharge", i64.From(level)).SetBool("isCharging", charging).SetInt("thresholdEvent", 0))
+    }
+
+    fn SendCommands(self, d Device) void {
+        self.Send(d, NewPacket(PacketRuncommand(), jsondoc.NoObject()).SetString("commandList", self.Config().CommandsJson()).SetBool("canAddCommand", false))
+    }
+
+    fn OnPacket(self, d Device, p Packet) void {
+        if !d.Link().IsNull() && d.Link().Relayed() && !ServiceRelayAllows(p) return
+        if p.PacketType() == PacketPair() {
+            self.HandlePair(d, p)
+            return
+        }
+        if !d.Paired() && p.PacketType() == PacketShare() && self.StrangerAllowed(d) {
+            self.HandleShare(d, p)
+            return
+        }
+        if !d.Paired() {
+            values.Debug("nearby: " + d.IdValue() + " sent " + p.PacketType() + " before pairing")
+            if p.PacketType() != PacketIdentity() {
+                self.Send(d, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", false))
+            }
+            return
+        }
+        const subject = p.PacketType()
+        if subject == PacketPing() {
+            if d.PluginEnabled("ping", self.System()) {
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const p2 = p.Clone()
+                fibers.Start(fn() void capture($owner, $d2, $p2) {
+                    discard owner.Desktop().SendNotification(d2.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Ping from %s"), d2.Name()), cells.OrEmpty(p2.GetString("message", .Some(""))), cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                })
+            }
+        }
+        if subject == PacketShare() {
+            if d.PluginEnabled("share", self.System()) {
+                self.HandleShare(d, p)
+            }
+        }
+        if subject == BondRoom() || subject == BondClipkey() || subject == BondOffer() || subject == BondAnswer() || subject == BondData() || subject == BondAck() || subject == BondEnd() {
+            self.HandleBondControl(d, p)
+        }
+        if subject == PacketClipboard() || subject == PacketClipboardConnect() {
+            if d.PluginEnabled("clipboard", self.System()) {
+                self.HandleClipboard(d, p)
+            }
+        }
+        if subject == PacketNotification() {
+            if d.PluginEnabled("notifications", self.System()) {
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const p2 = p.Clone()
+                fibers.Start(fn() void capture($owner, $d2, $p2) {
+                    owner.HandleNotification(d2, p2)
+                })
+            }
+        }
+        if subject == PacketBattery() {
+            if d.PluginEnabled("battery", self.System()) {
+                d.SetBattery(values.IntOfI64(p.GetInt("currentCharge", -1)))
+                d.SetCharging(p.GetBool("isCharging", false))
+                if p.GetInt("thresholdEvent", 0) == 1 {
+                    const owner = self.Clone()
+                    const d2 = d.Clone()
+                    fibers.Start(fn() void capture($owner, $d2) {
+                        discard owner.Desktop().SendNotification(d2.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Battery Low"), d2.Name()), i18n.Fill1(i18n.TrIn("singularity-nearby", "%d%% left"), format.I32(d2.Battery())), cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                    })
+                }
+                self.EmitDeviceChanged(d.IdValue())
+            }
+        }
+        if subject == PacketBatteryRequest() {
+            if d.PluginEnabled("battery", self.System()) {
+                self.SendBattery(d)
+            }
+        }
+        if subject == PacketPresence() {
+            self.HandlePresence(d, p)
+        }
+        if subject == PacketFindmyphone() {
+            if d.PluginEnabled("findmyphone", self.System()) {
+                const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+                hints.Set("urgency", VariantByte(2))
+                hints.Set("sound-name", "phone-incoming-call")
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const hints2 = hints.Clone()
+                fibers.Start(fn() void capture($owner, $d2, $hints2) {
+                    discard owner.Desktop().SendNotification(d2.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Is Looking for This Computer"), d2.Name()), i18n.TrIn("singularity-nearby", "Dismiss to stop."), cells.Texts(), hints2, 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                })
+            }
+        }
+        if subject == PacketSmsMessages() {
+            if d.PluginEnabled("sms", self.System()) {
+                self.HandleSms(d, p)
+            }
+        }
+        if subject == PacketMpris() {
+            if d.PluginEnabled("mpris", self.System()) {
+                self.HandleRemoteMedia(d, p)
+            }
+        }
+        if subject == PacketMprisRequest() {
+            if d.PluginEnabled("mpris", self.System()) {
+                const owner = self.Clone()
+                const d2 = d.Clone()
+                const p2 = p.Clone()
+                fibers.Start(fn() void capture($owner, $d2, $p2) {
+                    owner.HandleMediaRequest(d2, p2)
+                })
+            }
+        }
+        if subject == PacketRuncommandRequest() {
+            if d.PluginEnabled("runcommand", self.System()) {
+                self.HandleRuncommand(d, p)
+            }
+        }
+        if subject == PacketRuncommand() {
+            d.SetRemoteCommands(cells.TextsOf([cells.OrEmpty(p.GetString("commandList", .Some("{}")))]))
+        }
+        if subject == LanTransportPacket() {
+            if self.Collab().Enabled() {
+                self.Collab().Lan().Handle(d, p)
+            }
+        }
+        if subject == SintyScreenOffer() || subject == SintyScreenRequest() {
+            self.Screen().Handle(d, p)
+        }
+        if subject == AppMoveOffer() || subject == AppMoveResult() {
+            self.AppMove().Handle(d, p)
+        }
+        if subject == AppCastOffer() || subject == AppCastResult() {
+            self.AppCast().Handle(d, p)
+        }
+        if subject == SintyAiPush() {
+            if d.PluginEnabled(SintyAiPlugin(), self.System()) && !d.Record().IsNull() {
+                const token = cells.Or(p.GetString("token", .Some("")), "")
+                if cells.Length(token) <= 200 && token != d.Record().PushToken() {
+                    d.Record().SetPushToken(strings.Copy(token))
+                    self.Save()
+                }
+            }
+        }
+        if subject != PacketPing() && subject != PacketShare() && subject != BondRoom() && subject != BondClipkey() && subject != BondOffer() && subject != BondAnswer() && subject != BondData() && subject != BondAck() && subject != BondEnd() && subject != PacketClipboard() && subject != PacketClipboardConnect() && subject != PacketNotification() && subject != PacketBattery() && subject != PacketBatteryRequest() && subject != PacketPresence() && subject != PacketFindmyphone() && subject != PacketSmsMessages() && subject != PacketMpris() && subject != PacketMprisRequest() && subject != PacketRuncommandRequest() && subject != PacketRuncommand() && subject != LanTransportPacket() && subject != SintyScreenOffer() && subject != SintyScreenRequest() && subject != AppMoveOffer() && subject != AppMoveResult() && subject != AppCastOffer() && subject != AppCastResult() && subject != SintyAiPush() {
+            if SintyAiHandles(p.PacketType()) && d.PluginEnabled(SintyAiPlugin(), self.System()) {
+                self.SintyAi().Handle(d, p)
+            }
+        }
+    }
+
+    fn HandlePair(self, d Device, p Packet) void {
+        const want = p.GetBool("pair", false)
+        if want {
+            const subject = d.PairState()
+            match subject {
+                Requested: {
+                    self.Trust(d)
+                }
+                Incoming: {
+                }
+                _: {
+                    if d.Paired() {
+                        self.Untrust(d)
+                    }
+                    const ts = p.GetInt("timestamp", -1)
+                    if ts < 0 return
+                    const now = values.RealMicros() / 1000000
+                    if values.AbsI64(ts - now) > ServiceAllowedClockSkew() {
+                        const owner = self.Clone()
+                        const d2 = d.Clone()
+                        fibers.Start(fn() void capture($owner, $d2) {
+                            discard owner.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Can't Pair with %s"), d2.Name()), i18n.TrIn("singularity-nearby", "The clocks of the two devices do not match."), cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                        })
+                        return
+                    }
+                    d.SetPairTimestamp(ts)
+                    d.SetVerification(self.ComputeCode(d))
+                    d.SetPairState(PairState.Incoming)
+                    self.StartPairTimeout(d)
+                    const owner = self.Clone()
+                    const d2 = d.Clone()
+                    fibers.Start(fn() void capture($owner, $d2) {
+                        owner.AskPairing(d2)
+                    })
+                    self.EmitPairRequested(d.IdValue(), d.Name(), d.Verification())
+                }
+            }
+        } else {
+            if d.PairState() == PairState.Paired {
+                self.Untrust(d)
+            } else {
+                self.EndPairing(d, PairState.None)
+            }
+        }
+        self.EmitDevicesChanged()
+    }
+
+    fn ComputeCode(self, d Device) String {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = CertsPublicKeyDer(d.CertificatePem()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const peer = got.Clone()
+            return PacketVerificationCode(self.OwnPublicKey(), peer, d.PairTimestamp())
+        }
+        match failure {
+            Some(e): {
+                return ""
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn AskPairing(self, d Device) void {
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        d.SetPairNotification(self.Desktop().SendNotification(d.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Pair with %s?"), d.Name()), i18n.Fill2(i18n.TrIn("singularity-nearby", "Check that %s shows the code %s."), d.Name(), d.Verification()), cells.TextsOf(["accept", i18n.TrIn("singularity-nearby", "Pair"), "reject", i18n.TrIn("singularity-nearby", "Decline")]), cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($owner, $d2) {
+            if actionValue == "accept" {
+                owner.AcceptPairInternal(d2)
+            } else {
+                if actionValue == "reject" {
+                    owner.RejectPairInternal(d2)
+                }
+            }
+        }), NoNotificationReply(), NoNotificationClosed(), 0))
+    }
+
+    fn StartPairTimeout(self, d Device) void {
+        if d.PairTimeout() != 0 {
+            discard sit.RemoveSource(d.PairTimeout())
+        }
+        const d2 = d.Clone()
+        const owner = self.Clone()
+        d.SetPairTimeout(sit.AddTimeoutSeconds(0, values.UintOfI32(ServicePairTimeout()), fn() bool capture($d2, $owner) {
+            d2.SetPairTimeout(0)
+            if d2.PairState() == PairState.Requested || d2.PairState() == PairState.Incoming {
+                owner.Send(d2, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", false))
+                owner.EndPairing(d2, PairState.None)
+                owner.EmitDevicesChanged()
+            }
+            return false
+        }))
+    }
+
+    fn EndPairing(self, d Device, stateValue PairState) void {
+        if d.PairTimeout() != 0 {
+            discard sit.RemoveSource(d.PairTimeout())
+        }
+        d.SetPairTimeout(0)
+        if d.PairNotification() != 0 {
+            self.Desktop().Close(d.PairNotification())
+        }
+        d.SetPairNotification(0)
+        d.SetPairState(stateValue)
+        if stateValue != PairState.Paired {
+            d.SetVerification("")
+        }
+    }
+
+    fn Trust(self, d Device) void {
+        self.EndPairing(d, PairState.Paired)
+        const r = NewDeviceRecord(d.IdValue())
+        r.SetName(d.Name())
+        r.SetDeviceType(d.DeviceType())
+        r.SetCertificate(d.Link().PeerCertificatePem() if !d.Link().IsNull() else "")
+        r.SetProtocolVersion(d.ProtocolVersion())
+        r.SetLastAddress(d.Address())
+        d.SetRecord(r.Clone())
+        self.Config().Trusted().Set(d.IdValue(), r.Clone())
+        self.Save()
+        if d.Reachable() {
+            self.OnConnected(d)
+        }
+        self.EmitDevicesChanged()
+    }
+
+    fn Untrust(self, d Device) void {
+        self.SintyAi().Forget(d)
+        self.Screen().Forget(d)
+        self.AppMove().Forget(d)
+        self.AppCast().Forget(d)
+        self.Input().ForgetDevice(d)
+        if !d.Record().IsNull() {
+            d.Record().SetRoomSecret("")
+            d.Record().SetPushToken("")
+        }
+        self.EndPairing(d, PairState.None)
+        self.Config().Forget(d.IdValue())
+        self.RefreshRelays()
+        d.SetRecord(NoDeviceRecord())
+        self.Save()
+        for n in d.Notifications().Values().Items() {
+            self.Desktop().Close(n.LocalId())
+        }
+        d.Notifications().Clear()
+        self.EmitNotificationsChanged(d.IdValue())
+        d.Threads().Clear()
+        d.Players().Clear()
+        d.SetBattery(-1)
+        if !d.Reachable() {
+            discard self.Devices().Unset(d.IdValue())
+        }
+        self.EmitDevicesChanged()
+    }
+
+    fn AcceptPairInternal(self, d Device) void {
+        if d.PairState() != PairState.Incoming return
+        self.Send(d, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", true))
+        self.Trust(d)
+    }
+
+    fn RejectPairInternal(self, d Device) void {
+        if d.PairState() != PairState.Incoming && d.PairState() != PairState.Requested return
+        self.Send(d, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", false))
+        self.EndPairing(d, PairState.None)
+        self.EmitDevicesChanged()
+    }
+
+    fn HandleClipboard(self, d Device, p Packet) void {
+        const content = p.GetString("content", .None)
+        if content.IsNone() || cells.IsText(content, "") return
+        if p.PacketType() == PacketClipboardConnect() {
+            const ts = p.GetInt("timestamp", 0)
+            if ts == 0 || ts < self.ClipboardTime() return
+        }
+        if cells.IsText(content, self.LastClipboard()) return
+        self.SetLastClipboard(cells.OrEmpty(content))
+        self.SetClipboardTime(values.RealMicros() / 1000)
+        for other in self.Devices().Values().Items() {
+            if !other.Same(d) && other.Reachable() && other.PluginEnabled("clipboard", self.System()) {
+                self.Send(other, NewPacket(PacketClipboard(), jsondoc.NoObject()).SetString("content", cells.OrEmpty(content)))
+            }
+        }
+        self.EmitClipboardReceived(cells.OrEmpty(content), d.IdValue())
+    }
+
+    fn HandleNotification(self, d Device, p Packet) void {
+        const key = p.GetString("id", .Some(""))
+        if cells.IsText(key, "") return
+        if p.GetBool("isCancel", false) {
+            const gone = values.ValueOr<PhoneNotification>(d.Notifications().Get(cells.OrEmpty(key)), NoPhoneNotification())
+            if !gone.IsNull() {
+                gone.SetClosing(true)
+                discard d.Notifications().Unset(cells.OrEmpty(key))
+                self.Desktop().Close(gone.LocalId())
+                self.EmitNotificationsChanged(d.IdValue())
+            }
+            return
+        }
+        if p.GetBool("silent", false) && !d.Notifications().Has(cells.OrEmpty(key)) return
+        const found = values.ValueOr<PhoneNotification>(d.Notifications().Get(cells.OrEmpty(key)), NoPhoneNotification())
+        const n = found.Clone() if !found.IsNull() else NewPhoneNotification(cells.OrEmpty(key))
+        n.SetAppName(cells.OrEmpty(p.GetString("appName", .Some(d.Name()))))
+        n.SetTitle(cells.OrEmpty(p.GetString("title", p.GetString("ticker", .Some("")))))
+        n.SetText(cells.OrEmpty(p.GetString("text", .Some(""))))
+        n.SetReplyId(cells.OrEmpty(p.GetString("requestReplyId", .Some(""))))
+        n.SetClearable(p.GetBool("isClearable", true))
+        n.SetActions(p.GetStrv("actions"))
+        n.SetTime(p.GetInt("time", values.RealMicros() / 1000))
+        const hash = p.GetString("payloadHash", .None)
+        if p.HasPayload() && !hash.IsNone() && !d.Link().IsNull() {
+            const safe = FilesSafeName(hash)
+            const path = values.JoinPath([FilesIconDir(), safe + ".png"])
+            if !values.FileExists(path) {
+                var failure Option<values.Fault> = .None
+                while true {
+                    const done = self.Download(d, p, path + ".part", streams.NoCancellable(), NoProgressFunc()) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    discard done
+                    discard values.RenameFile(path + ".part", path)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        discard values.RemoveFile(path + ".part")
+                    }
+                    None: {}
+                }
+            }
+            if values.FileExists(path) {
+                n.SetIconPath(strings.Copy(path))
+            }
+        }
+        d.Notifications().Set(cells.OrEmpty(key), n.Clone())
+        self.EmitNotificationsChanged(d.IdValue())
+        var actions = cells.Texts()
+        if n.ReplyId() != "" {
+            actions.Add("inline-reply")
+            actions.Add(i18n.TrIn("singularity-nearby", "Reply"))
+        }
+        for a in n.Actions().Items() {
+            actions.Add("action:" + a)
+            actions.Add(strings.Copy(a))
+        }
+        const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        if n.IconPath() != "" {
+            hints.Set("image-path", n.IconPath())
+        }
+        hints.Set("x-singularity-nearby-device", d.IdValue())
+        if n.ReplyId() != "" {
+            hints.Set("x-kde-reply-placeholder-text", i18n.Fill1(i18n.TrIn("singularity-nearby", "Reply on %s"), d.Name()))
+        }
+        const summary = n.Title() if n.Title() != "" else n.AppName()
+        const previous = n.LocalId()
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const key2 = cells.CopyOption(key)
+        const n2 = n.Clone()
+        const owner2 = self.Clone()
+        const d3 = d.Clone()
+        const n3 = n.Clone()
+        const d4 = d.Clone()
+        const key3 = cells.CopyOption(key)
+        const owner3 = self.Clone()
+        n.SetLocalId(self.Desktop().SendNotification(n.AppName(), DesktopAppId(), summary, n.Text(), actions, hints, previous, NewNotificationAction(fn(actionValue String) void capture($owner, $d2, $key2) {
+            if strings.StartsWith(actionValue, "action:") {
+                owner.Send(d2, NewPacket(PacketNotificationAction(), jsondoc.NoObject()).SetString("key", cells.OrEmpty(key2)).SetString("action", cells.Substring(actionValue, 7, -1)))
+            }
+        }), NewNotificationReply(fn(text String) void capture($n2, $owner2, $d3) {
+            if n2.ReplyId() != "" {
+                owner2.Send(d3, NewPacket(PacketNotificationReply(), jsondoc.NoObject()).SetString("requestReplyId", n2.ReplyId()).SetString("message", text))
+            }
+        }), NewNotificationClosed(fn(reason u32) void capture($n3, $d4, $key3, $owner3) {
+            if n3.Closing() return
+            if reason == 2 && n3.Clearable() && d4.Notifications().Has(cells.OrEmpty(key3)) {
+                discard d4.Notifications().Unset(cells.OrEmpty(key3))
+                owner3.Send(d4, NewPacket(PacketNotificationRequest(), jsondoc.NoObject()).SetString("cancel", cells.OrEmpty(key3)))
+                owner3.EmitNotificationsChanged(d4.IdValue())
+            }
+        }), -1))
+    }
+
+    fn HandleShare(self, d Device, p Packet) void {
+        if p.Has("text") {
+            const text = p.GetString("text", .Some(""))
+            const owner2 = self.Clone()
+            const d3 = d.Clone()
+            const text3 = cells.CopyOption(text)
+            fibers.Start(fn() void capture($owner2, $d3, $text3) {
+                const owner = owner2.Clone()
+                const text2 = cells.CopyOption(text3)
+                const d2 = d3.Clone()
+                discard owner2.Desktop().SendNotification(d3.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Text from %s"), d3.Name()), cells.OrEmpty(text3), cells.TextsOf(["copy", i18n.TrIn("singularity-nearby", "Copy")]), cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($owner, $text2, $d2) {
+                    if actionValue == "copy" {
+                        owner.SetLastClipboard(cells.OrEmpty(text2))
+                        owner.EmitClipboardReceived(cells.OrEmpty(text2), d2.IdValue())
+                    }
+                }), NoNotificationReply(), NoNotificationClosed(), -1)
+            })
+            return
+        }
+        if p.Has("url") {
+            const url = p.GetString("url", .Some(""))
+            const scheme = platform.UriPeekScheme(cells.OrEmpty(url))
+            if scheme.IsNone() || !ServiceOpenableSchemes().Contains(cells.OrEmpty(scheme)) return
+            const owner2 = self.Clone()
+            const d3 = d.Clone()
+            const url3 = cells.CopyOption(url)
+            fibers.Start(fn() void capture($owner2, $d3, $url3) {
+                const url2 = cells.CopyOption(url3)
+                const owner = owner2.Clone()
+                const d2 = d3.Clone()
+                discard owner2.Desktop().SendNotification(d3.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Link from %s"), d3.Name()), cells.OrEmpty(url3), cells.TextsOf(["open", i18n.TrIn("singularity-nearby", "Open"), "copy", i18n.TrIn("singularity-nearby", "Copy")]), cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($url2, $owner, $d2) {
+                    if actionValue == "open" {
+                        DesktopOpenUri(cells.OrEmpty(url2))
+                    } else {
+                        if actionValue == "copy" {
+                            owner.SetLastClipboard(cells.OrEmpty(url2))
+                            owner.EmitClipboardReceived(cells.OrEmpty(url2), d2.IdValue())
+                        }
+                    }
+                }), NoNotificationReply(), NoNotificationClosed(), -1)
+            })
+            return
+        }
+        if !p.HasPayload() return
+        if !self.Visibility().OwnDevices() return
+        const name = FilesSafeName(p.GetString("filename", .Some("file")))
+        const batch = values.NewVar<IncomingBatch>(values.ValueOr<IncomingBatch>(self.Batches().Get(d.IdValue()), NoIncomingBatch()), fn(value IncomingBatch) IncomingBatch { value.Clone() })
+        if batch.Get().IsNull() {
+            batch.Set(NewIncomingBatch(values.NewUuid(), d.IdValue()))
+            self.Batches().Set(d.IdValue(), batch.Get())
+            if !d.Record().IsNull() && d.Record().AlwaysAllowFiles() {
+                batch.Get().SetDecision(Decision.Accepted)
+            }
+        }
+        const fid = values.NewUuid()
+        const file = NewIncomingFile(fid, name, p.PayloadSize(), values.JoinPath([FilesStagingDir(), fid + ".part"]))
+        file.SetOpenAfter(p.GetBool("open", false))
+        batch.Get().Files().Add(file.Clone())
+        const info = self.Track(fid, d.IdValue(), name, p.PayloadSize(), true)
+        info.SetBatch(batch.Get().IdValue())
+        if batch.Get().Decision() == Decision.Undecided {
+            info.SetState("waiting")
+        }
+        self.EmitTransferStarted(fid, d.IdValue(), name, p.PayloadSize(), true)
+        if batch.Get().Decision() == Decision.Undecided {
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            const batch2 = batch.Clone()
+            fibers.Start(fn() void capture($owner, $d2, $batch2) {
+                owner.AskFiles(d2, batch2.Get())
+            })
+        }
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const p2 = p.Clone()
+        const batch2 = batch.Clone()
+        const file2 = file.Clone()
+        fibers.Start(fn() void capture($owner, $d2, $p2, $batch2, $file2) {
+            owner.ReceiveFile(d2, p2, batch2.Get(), file2)
+        })
+    }
+
+    fn AskFiles(self, d Device, batch IncomingBatch) void {
+        const summary = batch.Files().At(0).Filename() if batch.Files().Size() == 1 else i18n.Fill1(i18n.TrNIn("singularity-nearby", "%d file", "%d files", batch.Files().Size()), format.I32(batch.Files().Size()))
+        const detail = summary + ", " + gio.FormatSize(values.UlongOfI64(batch.TotalSize())) if batch.TotalSize() > 0 else strings.Copy(summary)
+        self.EmitTransferRequested(batch.IdValue(), d.IdValue(), summary, batch.TotalSize())
+        if batch.Timeout() == 0 {
+            const batch2 = batch.Clone()
+            const owner = self.Clone()
+            batch.SetTimeout(sit.AddTimeoutSeconds(0, 600, fn() bool capture($batch2, $owner) {
+                batch2.SetTimeout(0)
+                if batch2.Decision() == Decision.Undecided {
+                    owner.Decide(batch2, Decision.Declined, false)
+                }
+                return false
+            }))
+        }
+        const owner = self.Clone()
+        const batch2 = batch.Clone()
+        const batch3 = batch.Clone()
+        const owner2 = self.Clone()
+        batch.SetNotification(self.Desktop().SendNotification(d.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Wants to Send You Files"), d.Name()), detail, cells.TextsOf(["accept", i18n.TrIn("singularity-nearby", "Accept"), "always", i18n.TrIn("singularity-nearby", "Always Allow"), "decline", i18n.TrIn("singularity-nearby", "Decline")]), cells.NullMap<String, appcore.Variant>(), batch.Notification(), NewNotificationAction(fn(actionValue String) void capture($owner, $batch2) {
+            if actionValue == "accept" {
+                owner.Decide(batch2, Decision.Accepted, false)
+            } else {
+                if actionValue == "always" {
+                    owner.Decide(batch2, Decision.Accepted, true)
+                } else {
+                    if actionValue == "decline" {
+                        owner.Decide(batch2, Decision.Declined, false)
+                    }
+                }
+            }
+        }), NoNotificationReply(), NewNotificationClosed(fn(reason u32) void capture($batch3, $owner2) {
+            if reason == 2 && batch3.Decision() == Decision.Undecided {
+                owner2.Decide(batch3, Decision.Declined, false)
+            }
+        }), 0))
+    }
+
+    fn Decide(self, batch IncomingBatch, decision Decision, always bool) void {
+        if batch.Decision() != Decision.Undecided return
+        batch.SetDecision(decision)
+        if batch.Timeout() != 0 {
+            discard sit.RemoveSource(batch.Timeout())
+        }
+        batch.SetTimeout(0)
+        if batch.Notification() != 0 {
+            self.Desktop().Close(batch.Notification())
+        }
+        const d = values.ValueOr<Device>(self.Devices().Get(batch.DeviceId()), NoDevice())
+        if always && !d.IsNull() && !d.Record().IsNull() {
+            d.Record().SetAlwaysAllowFiles(true)
+            self.Save()
+            self.EmitDeviceChanged(d.IdValue())
+        }
+        for f in batch.Files().Items() {
+            const info = self.FindTransfer(f.IdValue())
+            if !info.IsNull() && info.State() == "waiting" {
+                info.SetState("running")
+            }
+            if decision == Decision.Declined {
+                f.Cancellable().Cancel()
+                discard values.RemoveFile(f.Staging())
+                self.EmitTransferFinished(f.IdValue(), false, i18n.TrIn("singularity-nearby", "Declined"))
+            } else {
+                if f.Complete() {
+                    self.FinalizeFile(d, f)
+                }
+            }
+        }
+        if values.ValueOr<IncomingBatch>(self.Batches().Get(batch.DeviceId()), NoIncomingBatch()).Same(batch) {
+            discard self.Batches().Unset(batch.DeviceId())
+        }
+    }
+
+    fn ReceiveFile(self, d Device, p Packet, batch IncomingBatch, file IncomingFile) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const owner = self.Clone()
+            const file2 = file.Clone()
+            const done = self.Download(d, p, file.Staging(), file.Cancellable(), NewProgressFunc(fn(done i64, total i64) void capture($owner, $file2) {
+                owner.EmitTransferProgress(file2.IdValue(), done, total)
+            })) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            file.SetComplete(true)
+            if batch.Decision() == Decision.Accepted {
+                self.FinalizeFile(d, file)
+            } else {
+                if batch.Decision() == Decision.Declined {
+                    discard values.RemoveFile(file.Staging())
+                }
+            }
+            if values.ValueOr<IncomingBatch>(self.Batches().Get(batch.DeviceId()), NoIncomingBatch()).Same(batch) && batch.Decision() == Decision.Accepted {
+                var all = true
+                for f in batch.Files().Items() {
+                    if !f.Complete() && !f.Failed() {
+                        all = false
+                    }
+                }
+                if all {
+                    discard self.Batches().Unset(batch.DeviceId())
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                file.SetFailed(true)
+                discard values.RemoveFile(file.Staging())
+                if !e.Matches("GLib.IOError.CANCELLED") {
+                    self.EmitTransferFinished(file.IdValue(), false, e.Message)
+                    if batch.Decision() == Decision.Accepted {
+                        const owner = self.Clone()
+                        const d2 = d.Clone()
+                        const file2 = file.Clone()
+                        const e2 = e.Clone()
+                        fibers.Start(fn() void capture($owner, $d2, $file2, $e2) {
+                            discard owner.Desktop().SendNotification(d2.Name(), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Could Not Receive %s"), file2.Filename()), e2.Message, cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                        })
+                    }
+                }
+            }
+            None: {}
+        }
+    }
+
+    fn FinalizeFile(self, d Device, f IncomingFile) void {
+        self.FinalizeInto(f, d.IdValue() if !d.IsNull() else "", d.Name() if !d.IsNull() else "")
+    }
+
+    fn FinalizeInto(self, f IncomingFile, deviceId String, deviceName String) void {
+        const folder = self.Config().ReceiveFolder() if self.Config().ReceiveFolder() != "" else UserConfigDefaultReceiveFolder()
+        discard values.MakeDirectories(folder)
+        const target = FilesUniquePath(folder, f.Filename())
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.MoveFile(platform.FileForPath(f.Staging()), platform.FileForPath(target), 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard gio.Chmod(target, 420)
+            f.SetFinalPath(strings.Copy(target))
+            self.History().Add(target, deviceId, deviceName)
+            self.EmitTransferFinished(f.IdValue(), true, target)
+            self.AnnounceReceived(target, deviceName)
+            break
+        }
+        match failure {
+            Some(e): {
+                discard values.RemoveFile(f.Staging())
+                self.EmitTransferFinished(f.IdValue(), false, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn AnnounceReceived(self, path String, from String) void {
+        const uri = platform.FileForPath(path).GetUri()
+        const owner2 = self.Clone()
+        const path2 = strings.Copy(path)
+        const from2 = strings.Copy(from)
+        const uri3 = strings.Copy(uri)
+        fibers.Start(fn() void capture($owner2, $path2, $from2, $uri3) {
+            const uri2 = strings.Copy(uri3)
+            const owner = owner2.Clone()
+            discard owner2.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Received %s"), values.BaseName(path2)), i18n.Fill1(i18n.TrIn("singularity-nearby", "From %s"), from2) if from2 != "" else "", cells.TextsOf(["default", i18n.TrIn("singularity-nearby", "Open"), "open", i18n.TrIn("singularity-nearby", "Open"), "show", i18n.TrIn("singularity-nearby", "Show in Files")]), cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($uri2, $owner) {
+                if actionValue == "open" || actionValue == "default" {
+                    DesktopOpenUri(uri2)
+                } else {
+                    if actionValue == "show" {
+                        owner.Desktop().ShowInFiles(uri2)
+                    }
+                }
+            }), NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    }
+
+    fn Download(self, d Device, p Packet, target String, cancellable streams.Cancellable, progress ProgressFunc) Result<bool, values.Fault> {
+        if d.Link().IsNull() {
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", "not connected"))
+        }
+        const got = TlsOwnCertificate(self.Config()) else fault { return .Err(fault) }
+        const ownValue = got.Clone()
+        const got2 = ConnectPayload(d.Link().Address(), p.PayloadPort(), ownValue, d.CertificatePem(), cancellable) else fault { return .Err(fault) }
+        const tls = got2.Clone()
+        const outFile = platform.FileForPath(target)
+        const got3 = ReplacePrivately(cells.OrEmpty(outFile.GetPath())) else fault { return .Err(fault) }
+        const stream = got3.Clone()
+        var left Option<values.Fault> = .None
+        while true {
+            const got4 = Copy(tls.Input(), stream, p.PayloadSize(), cancellable, progress) else fault {
+                left = .Some(fault)
+                break
+            }
+            break
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got4 = stream.Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got5 = tls.Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        .Ok(true)
+    }
+
+    fn HandleSms(self, d Device, p Packet) void {
+        const messages = p.GetArray("messages")
+        if messages.IsNull() return
+        const d2 = d.Clone()
+        messages.ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($d2) {
+            if node.GetNodeType() != jsondoc.NodeType.Object return
+            const o = node.GetObject()
+            const m = NewSmsMessage()
+            m.SetIdValue(ServiceJsonInt(o, "_id"))
+            m.SetThread(ServiceJsonInt(o, "thread_id"))
+            m.SetBody(o.GetStringMemberWithDefault("body", ""))
+            m.SetDate(ServiceJsonInt(o, "date"))
+            m.SetKind(values.IntOfI64(ServiceJsonInt(o, "type")))
+            m.SetRead(ServiceJsonInt(o, "read") != 0 || o.HasMember("read") && o.GetMember("read").GetValueKind() == jsondoc.ValueKind.Bool && o.GetBooleanMember("read"))
+            if o.HasMember("addresses") && o.GetMember("addresses").GetNodeType() == jsondoc.NodeType.Array {
+                const addrs = o.GetArrayMember("addresses")
+                const list = values.NewVar<cells.List<String>>(cells.Texts(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+                const list2 = list.Clone()
+                addrs.ForeachElement(fn(b jsondoc.Array, j u32, an jsondoc.Node) void capture($list2) {
+                    if an.GetNodeType() == jsondoc.NodeType.Object {
+                        list2.Get().Add(an.GetObject().GetStringMemberWithDefault("address", ""))
+                    }
+                })
+                m.SetAddress(cells.Join(", ", list.Get()))
+            } else {
+                m.SetAddress(o.GetStringMemberWithDefault("address", ""))
+            }
+            d2.StoreMessage(m)
+        })
+        self.EmitConversationsChanged(d.IdValue())
+    }
+
+    fn HandleRemoteMedia(self, d Device, p Packet) void {
+        if p.Has("playerList") {
+            const names = cells.TextSet()
+            for n in p.GetStrv("playerList").Items() {
+                discard names.Add(strings.Copy(n))
+                if !d.Players().Has(n) {
+                    d.Players().Set(strings.Copy(n), NewMediaPlayer(n))
+                    self.Send(d, NewPacket(PacketMprisRequest(), jsondoc.NoObject()).SetString("player", n).SetBool("requestNowPlaying", true).SetBool("requestVolume", true))
+                }
+            }
+            for existing in d.Players().Keys().Copy().Items() {
+                if !names.Has(existing) {
+                    discard d.Players().Unset(existing)
+                }
+            }
+        }
+        const player = p.GetString("player", .None)
+        if !player.IsNone() && d.Players().Has(cells.OrEmpty(player)) {
+            const m = values.ValueOr<MediaPlayer>(d.Players().Get(cells.OrEmpty(player)), NoMediaPlayer())
+            if p.Has("title") {
+                m.SetTitle(cells.OrEmpty(p.GetString("title", .Some(""))))
+            }
+            if p.Has("artist") {
+                m.SetArtist(cells.OrEmpty(p.GetString("artist", .Some(""))))
+            }
+            if p.Has("album") {
+                m.SetAlbum(cells.OrEmpty(p.GetString("album", .Some(""))))
+            }
+            if p.Has("isPlaying") {
+                m.SetPlaying(p.GetBool("isPlaying", false))
+            }
+            if p.Has("canPlay") {
+                m.SetCanPlay(p.GetBool("canPlay", false))
+            }
+            if p.Has("canPause") {
+                m.SetCanPause(p.GetBool("canPause", false))
+            }
+            if p.Has("canGoNext") {
+                m.SetCanNext(p.GetBool("canGoNext", false))
+            }
+            if p.Has("canGoPrevious") {
+                m.SetCanPrevious(p.GetBool("canGoPrevious", false))
+            }
+            if p.Has("length") {
+                m.SetLength(p.GetInt("length", 0))
+            }
+            if p.Has("pos") {
+                m.SetPosition(p.GetInt("pos", 0))
+            }
+            if p.Has("volume") {
+                m.SetVolume(values.IntOfI64(p.GetInt("volume", 100)))
+            }
+        }
+        self.EmitMediaChanged(d.IdValue())
+        self.EmitDeviceChanged(d.IdValue())
+    }
+
+    fn HandleMediaRequest(self, d Device, p Packet) void {
+        if p.GetBool("requestPlayerList", false) {
+            const names = self.Media().Refresh()
+            self.Send(d, NewPacket(PacketMpris(), jsondoc.NoObject()).SetStrv("playerList", names).SetBool("supportAlbumArtPayload", false))
+        }
+        const player = p.GetString("player", .None)
+        if player.IsNone() return
+        if p.Has("action") || p.Has("setVolume") || p.Has("Seek") {
+            self.Media().Control(p)
+        }
+        if p.GetBool("requestNowPlaying", false) || p.GetBool("requestVolume", false) || p.Has("action") {
+            const stateValue = self.Media().NowPlaying(cells.OrEmpty(player))
+            if !stateValue.IsNull() {
+                self.Send(d, stateValue)
+            }
+        }
+    }
+
+    fn OnLocalMediaChanged(self, player String) void {
+        for d in self.Devices().Values().Items() {
+            if !d.Reachable() || !d.PluginEnabled("mpris", self.System()) continue
+            const owner = self.Clone()
+            const player2 = strings.Copy(player)
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($owner, $player2, $d2) {
+                const outcome = owner.Media().NowPlaying(player2)
+                const stateValue = outcome.Clone()
+                if !stateValue.IsNull() {
+                    owner.Send(d2, stateValue)
+                }
+            })
+        }
+    }
+
+    fn HandleRuncommand(self, d Device, p Packet) void {
+        if p.GetBool("requestCommandList", false) {
+            self.SendCommands(d)
+            return
+        }
+        const key = p.GetString("key", .None)
+        if key.IsNone() return
+        for c in self.Config().Commands().Items() {
+            if !cells.IsText(key, c.Key()) continue
+            var failure Option<values.Fault> = .None
+            while true {
+                const argv = cells.TextsOf(["/bin/sh", "-c", c.Command()])
+                const launcher = streams.NewSubprocessLauncher(streams.StdoutSilence() | streams.StderrSilence())
+                launcher.SetCwd(values.HomeDirectory())
+                const started = launcher.Spawnv(argv) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard started
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.SpawnError") {
+                        const e = raised.Clone()
+                        values.Warn("nearby: command " + c.Name() + ": " + e.Message)
+                    } else {
+                    }
+                }
+                None: {}
+            }
+            return
+        }
+    }
+
+    fn AskBluetooth(self, transfer String, device String, filename String, size i64, answer Answer) void {
+        const decided = values.NewFlagVar(false)
+        const nid = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const guard = values.NewVar<u32>(0, fn(value u32) u32 { value })
+        const decided2 = decided.Clone()
+        const guard2 = guard.Clone()
+        const owner = self.Clone()
+        const transfer2 = strings.Copy(transfer)
+        const answer2 = answer.Clone()
+        const settle = NewAnswer(fn(ok bool) void capture($decided2, $guard2, $owner, $transfer2, $answer2) {
+            if decided2.Get() return
+            decided2.Set(true)
+            if guard2.Get() != 0 {
+                discard sit.RemoveSource(guard2.Get())
+            }
+            guard2.Set(0)
+            discard owner.PendingBluetooth().Unset(transfer2)
+            answer2.Call(ok)
+        })
+        const pending = NewPendingAnswer()
+        const owner2 = self.Clone()
+        const nid2 = nid.Clone()
+        const settle2 = settle.Clone()
+        pending.SetAnswer(NewAnswer(fn(ok bool) void capture($owner2, $nid2, $settle2) {
+            owner2.Desktop().Close(nid2.Get())
+            settle2.Call(ok)
+        }))
+        self.PendingBluetooth().Set(strings.Copy(transfer), pending.Clone())
+        const guard3 = guard.Clone()
+        const owner3 = self.Clone()
+        const nid3 = nid.Clone()
+        const settle3 = settle.Clone()
+        guard.Set(sit.AddTimeoutSeconds(0, 60, fn() bool capture($guard3, $owner3, $nid3, $settle3) {
+            guard3.Set(0)
+            owner3.Desktop().Close(nid3.Get())
+            settle3.Call(false)
+            return false
+        }))
+        const detail = filename + ", " + gio.FormatSize(values.UlongOfI64(size)) if size > 0 else strings.Copy(filename)
+        self.EmitTransferRequested(transfer, device, filename, size)
+        const owner4 = self.Clone()
+        const device2 = strings.Copy(device)
+        const detail2 = strings.Copy(detail)
+        const settle6 = settle.Clone()
+        const nid4 = nid.Clone()
+        const decided3 = decided.Clone()
+        fibers.Start(fn() void capture($owner4, $device2, $detail2, $settle6, $nid4, $decided3) {
+            const settle4 = settle6.Clone()
+            const settle5 = settle6.Clone()
+            const outcome = owner4.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Bluetooth"), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "%s Wants to Send You a File"), device2) if device2 != "" else i18n.TrIn("singularity-nearby", "Incoming File over Bluetooth"), detail2, cells.TextsOf(["accept", i18n.TrIn("singularity-nearby", "Accept"), "decline", i18n.TrIn("singularity-nearby", "Decline")]), cells.NullMap<String, appcore.Variant>(), 0, NewNotificationAction(fn(actionValue String) void capture($settle4) {
+                settle4.Call(actionValue == "accept")
+            }), NoNotificationReply(), NewNotificationClosed(fn(reason u32) void capture($settle5) {
+                settle5.Call(false)
+            }), 0)
+            nid4.Set(outcome)
+            if decided3.Get() {
+                owner4.Desktop().Close(nid4.Get())
+            }
+        })
+    }
+
+    fn Require(self, id String) Result<Device, values.Fault> {
+        const d = values.ValueOr<Device>(self.Devices().Get(id), NoDevice())
+        if d.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.Fill1(i18n.TrIn("singularity-nearby", "No device %s"), id)))
+        }
+        return .Ok(d)
+    }
+
+    fn RequirePaired(self, id String, plugin Option<String>) Result<Device, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if !d.Paired() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_PAIRED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not paired"), d.Name())))
+        }
+        if !d.Reachable() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_REACHABLE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not connected"), d.Name())))
+        }
+        if !plugin.IsNone() && !d.PluginEnabled(cells.OrEmpty(plugin), self.System()) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.DISABLED", i18n.Fill1(i18n.TrIn("singularity-nearby", "This feature is off for %s"), d.Name())))
+        }
+        return .Ok(d)
+    }
+
+    fn ListDevices(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        const sorted = cells.Handles<Device>()
+        sorted.AddAll(self.Devices().Values())
+        sorted.Sort(fn(a Device, b Device) i32 {
+            (-1 if a.Paired() else 1) if a.Paired() != b.Paired() else values.Collate(a.Name(), b.Name())
+        })
+        for d in sorted.Items() {
+            result.Add(self.Describe(d))
+        }
+        const others = cells.Handles<ForeignPeer>()
+        for peer in self.Foreign().Values().Items() {
+            if !peer.Stale() && !self.Devices().Has(peer.IdValue()) {
+                others.Add(peer.Clone())
+            }
+        }
+        others.Sort(fn(a ForeignPeer, b ForeignPeer) i32 {
+            values.Collate(a.Name(), b.Name())
+        })
+        for peer2 in others.Items() {
+            result.Add(peer2.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn GetDevice(self, id String) Result<cells.Map<String, appcore.Variant>, values.Fault> {
+        const peer = values.ValueOr<ForeignPeer>(self.Foreign().Get(id), NoForeignPeer())
+        if !peer.IsNull() && !self.Devices().Has(id) return .Ok(peer.ToDict())
+        const got = self.Require(id) else fault { return .Err(fault) }
+        return .Ok(self.Describe(got))
+    }
+
+    fn Describe(self, d Device) cells.Map<String, appcore.Variant> {
+        const dict = d.ToDict(self.System())
+        dict.Set("can-show-desktop-on", self.Screen().CanShowOn(d))
+        dict.Set("can-show-desktop-of", self.Screen().CanShowFrom(d))
+        dict.Set("showing-desktop-of", self.Screen().Showing(d))
+        dict.Set("can-move-apps", self.AppMove().CanMoveTo(d))
+        dict.Set("can-show-apps", self.AppCast().CanCastTo(d))
+        dict.Set("can-share-input", self.Input().CanPlace(d))
+        const place = self.Input().PlaceOf(d)
+        if !place.IsNull() {
+            dict.Set("input-output", place.Output())
+            dict.Set("input-side", place.Side())
+            dict.Set("input-start", place.Start())
+            dict.Set("input-end", place.End())
+            dict.Set("input-state", place.State())
+        }
+        return dict
+    }
+
+    fn Refresh(self) Result<bool, values.Fault> {
+        self.RefreshDiscovery()
+        .Ok(true)
+    }
+
+    fn ConnectAddress(self, address String) Result<bool, values.Fault> {
+        if !self.AddedAddresses().Contains(address) {
+            self.AddedAddresses().Add(strings.Copy(address))
+        }
+        self.RefreshDiscovery()
+        .Ok(true)
+    }
+
+    fn RequestPair(self, id String) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if !d.Reachable() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_REACHABLE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not connected"), d.Name())))
+        }
+        if d.Paired() return .Ok(true)
+        if d.PairState() == PairState.Incoming {
+            self.AcceptPairInternal(d)
+            return .Ok(true)
+        }
+        d.SetPairTimestamp(values.RealMicros() / 1000000)
+        d.SetVerification(self.ComputeCode(d))
+        d.SetPairState(PairState.Requested)
+        self.StartPairTimeout(d)
+        self.Send(d, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", true).SetInt("timestamp", d.PairTimestamp()))
+        self.EmitDevicesChanged()
+        .Ok(true)
+    }
+
+    fn AcceptPair(self, id String) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        self.AcceptPairInternal(got)
+        .Ok(true)
+    }
+
+    fn RejectPair(self, id String) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        self.RejectPairInternal(got)
+        .Ok(true)
+    }
+
+    fn Unpair(self, id String) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        self.Send(d, NewPacket(PacketPair(), jsondoc.NoObject()).SetBool("pair", false))
+        self.Untrust(d)
+        .Ok(true)
+    }
+
+    fn Ping(self, id String, message String) Result<bool, values.Fault> {
+        const p = NewPacket(PacketPing(), jsondoc.NoObject())
+        if message != "" {
+            discard p.SetString("message", message)
+        }
+        const got = self.RequirePaired(id, .Some("ping")) else fault { return .Err(fault) }
+        self.Send(got, p)
+        .Ok(true)
+    }
+
+    fn ShowDesktopOn(self, id String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .None) else fault { return .Err(fault) }
+        const done = self.Screen().Offer(got) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn ShowDesktopOf(self, id String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .None) else fault { return .Err(fault) }
+        const done = self.Screen().ShowFrom(got) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn PlaceInput(self, id String, output String, side String, start i32, end i32) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .None) else fault { return .Err(fault) }
+        const done = self.Input().Place(got, output, side, start, end) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn RemoveInput(self, id String) Result<bool, values.Fault> {
+        self.Input().Remove(id)
+        .Ok(true)
+    }
+
+    fn CanMoveApp(self, appId String) Result<bool, values.Fault> {
+        return .Ok(self.AppMove().Supports(appId))
+    }
+
+    fn MoveApp(self, id String, appId String) Result<String, values.Fault> {
+        const got = self.RequirePaired(id, .None) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if !self.AppMove().CanMoveTo(d) && !self.AppCast().CanCastTo(d) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_REACHABLE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot take apps from this device"), d.Name())))
+        }
+        if !ValidAppId(appId) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app cannot move")))
+        }
+        const tid = values.NewUuid()
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const tid2 = strings.Copy(tid)
+        const appId2 = strings.Copy(appId)
+        fibers.Start(fn() void capture($owner, $d2, $tid2, $appId2) {
+            owner.Relocate(d2, tid2, appId2, 0)
+        })
+        return .Ok(tid)
+    }
+
+    fn ModeFor(self, d Device, appId String, pid i32) String {
+        if pid > 0 && self.AppCast().Shows(pid) return "close"
+        if self.AppMove().CanMoveTo(d) && self.AppMove().Supports(appId) return "move"
+        if self.AppCast().CanCastTo(d) return "cast"
+        return ""
+    }
+
+    fn Relocate(self, d Device, tid String, appId String, pid i32) void {
+        const mode = self.ModeFor(d, appId, pid)
+        var failure Option<values.Fault> = .None
+        while true {
+            if mode == "move" {
+                const done = self.AppMove().Move(d, tid, appId) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            if mode == "cast" {
+                const done = self.AppCast().Cast(d, tid, appId, pid, ServiceAppLabel(appId)) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            if mode == "close" {
+                self.AppCast().CloseShown(pid)
+            }
+            if mode != "move" && mode != "cast" && mode != "close" {
+                failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app cannot continue on another device.")))
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                const owner = self.Clone()
+                const appId2 = strings.Copy(appId)
+                const d2 = d.Clone()
+                const e2 = e.Clone()
+                fibers.Start(fn() void capture($owner, $appId2, $d2, $e2) {
+                    discard owner.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill2(i18n.TrIn("singularity-nearby", "Cannot Move %s to %s"), ServiceAppLabel(appId2), d2.Name()), e2.Message, cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+                })
+            }
+            None: {}
+        }
+    }
+
+    fn WindowDragged(self, id String, stateValue String, appId String, pid i32, output String, side String, fraction f64) void {
+        if stateValue == "entered" {
+            const d = values.ValueOr<Device>(self.Devices().Get(id), NoDevice())
+            const place = self.Input().PlaceOf(d) if !d.IsNull() else NoInputPlace()
+            const position = f64.From(place.Start()) + fraction * f64.From(place.End() - place.Start()) if !place.IsNull() else 0.0
+            self.SetDraggedDevice(.Some(strings.Copy(id)))
+            self.SetDraggedApp(.Some(strings.Copy(appId)))
+            self.SetDraggedMode("")
+            self.SetDraggedPid(pid)
+            self.SetDragSerial(values.AddU32(self.DragSerial(), 1))
+            const serial = self.DragSerial()
+            const mode = self.ModeFor(d, appId, pid) if !d.IsNull() else ""
+            if serial != self.DragSerial() return
+            self.SetDraggedMode(strings.Copy(mode))
+            self.EmitAppDragged(id, appId, stateValue, mode, output, side, position)
+            return
+        }
+        if !cells.IsText(self.DraggedDevice(), id) || self.DraggedApp().IsNone() return
+        const app = self.DraggedApp()
+        const mode = self.DraggedMode()
+        const appPid = self.DraggedPid()
+        self.SetDragSerial(values.AddU32(self.DragSerial(), 1))
+        self.SetDraggedDevice(.None)
+        self.SetDraggedApp(.None)
+        self.SetDraggedMode("")
+        self.SetDraggedPid(0)
+        self.EmitAppDragged(id, cells.OrEmpty(app), stateValue, mode, "", "", 0.0)
+        if stateValue != "dropped" return
+        const d = values.ValueOr<Device>(self.Devices().Get(id), NoDevice())
+        if d.IsNull() return
+        if mode == "" {
+            const owner = self.Clone()
+            const app2 = cells.CopyOption(app)
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($owner, $app2, $d2) {
+                discard owner.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill2(i18n.TrIn("singularity-nearby", "Cannot Move %s to %s"), ServiceAppLabel(cells.OrEmpty(app2)), d2.Name()), i18n.TrIn("singularity-nearby", "This app cannot continue on another device."), cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+            })
+            return
+        }
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const app2 = cells.CopyOption(app)
+        fibers.Start(fn() void capture($owner, $d2, $app2, appPid) {
+            owner.Relocate(d2, values.NewUuid(), cells.OrEmpty(app2), appPid)
+        })
+    }
+
+    fn StopDesktopOf(self, id String) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        self.Screen().Stop(got)
+        .Ok(true)
+    }
+
+    fn Ring(self, id String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("findmyphone")) else fault { return .Err(fault) }
+        self.Send(got, NewPacket(PacketFindmyphone(), jsondoc.NoObject()))
+        .Ok(true)
+    }
+
+    fn RequireReceiver(self, id String) Result<Device, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if d.Paired() {
+            const got2 = self.RequirePaired(id, .Some("share")) else fault { return .Err(fault) }
+            return .Ok(got2.Clone())
+        }
+        if !d.CanReceive() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_PAIRED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s does not accept files from you"), d.Name())))
+        }
+        return .Ok(d)
+    }
+
+    fn SendForeign(self, peer ForeignPeer, uris cells.List<String>, text Option<String>) Result<String, values.Fault> {
+        const proto = self.ProtocolOf(peer)
+        if proto.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.DISABLED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not available"), peer.Name())))
+        }
+        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        for u in uris.Items() {
+            files.Add(platform.FileForUri(u))
+        }
+        const tid = values.NewUuid()
+        const label = i18n.TrIn("singularity-nearby", "Text") if !text.IsNone() else ServiceFilesLabel(files)
+        discard self.Track(tid, peer.IdValue(), label, 0, false)
+        self.EmitTransferStarted(tid, peer.IdValue(), label, 0, false)
+        const proto2 = proto.Clone()
+        const peer2 = peer.Clone()
+        const files2 = files.Clone()
+        const text2 = cells.CopyOption(text)
+        const tid3 = strings.Copy(tid)
+        const owner2 = self.Clone()
+        fibers.Start(fn() void capture($proto2, $peer2, $files2, $text2, $tid3, $owner2) {
+            const owner = owner2.Clone()
+            const tid2 = strings.Copy(tid3)
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = proto2.Send(peer2, files2, text2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($owner, $tid2) {
+                    owner.EmitTransferProgress(tid2, done, total)
+                }))
+                const done = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                owner2.EmitTransferFinished(tid3, true, "")
+                break
+            }
+            match failure {
+                Some(e): {
+                    owner2.EmitTransferFinished(tid3, false, e.Message)
+                }
+                None: {}
+            }
+        })
+        return .Ok(tid)
+    }
+
+    fn SendBonded(self, d Device, uris cells.List<String>) String {
+        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        for u in uris.Items() {
+            files.Add(platform.FileForUri(u))
+        }
+        const tid = values.NewUuid()
+        const label = ServiceFilesLabel(files)
+        discard self.Track(tid, d.IdValue(), label, 0, false)
+        self.EmitTransferStarted(tid, d.IdValue(), label, 0, false)
+        const owner2 = self.Clone()
+        const d2 = d.Clone()
+        const files2 = files.Clone()
+        const tid3 = strings.Copy(tid)
+        fibers.Start(fn() void capture($owner2, $d2, $files2, $tid3) {
+            const owner = owner2.Clone()
+            const tid2 = strings.Copy(tid3)
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = owner2.Bond().SendFiles(d2, files2, streams.NoCancellable(), NewSendProgress(fn(done i64, total i64) void capture($owner, $tid2) {
+                    owner.EmitTransferProgress(tid2, done, total)
+                }))
+                const done = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                owner2.EmitTransferFinished(tid3, true, "")
+                break
+            }
+            match failure {
+                Some(e): {
+                    owner2.EmitTransferFinished(tid3, false, e.Message)
+                }
+                None: {}
+            }
+        })
+        return tid
+    }
+
+    fn ShareUrl(self, id String, url String) Result<bool, values.Fault> {
+        const peer = values.ValueOr<ForeignPeer>(self.Foreign().Get(id), NoForeignPeer())
+        if !peer.IsNull() && !self.Devices().Has(id) {
+            const got = self.SendForeign(peer, cells.Texts(), .Some(strings.Copy(url))) else fault { return .Err(fault) }
+            return .Ok(true)
+        }
+        const got = self.RequireReceiver(id) else fault { return .Err(fault) }
+        self.Send(got, NewPacket(PacketShare(), jsondoc.NoObject()).SetString("url", url))
+        .Ok(true)
+    }
+
+    fn ShareText(self, id String, text String) Result<bool, values.Fault> {
+        const peer = values.ValueOr<ForeignPeer>(self.Foreign().Get(id), NoForeignPeer())
+        if !peer.IsNull() && !self.Devices().Has(id) {
+            const got = self.SendForeign(peer, cells.Texts(), .Some(strings.Copy(text))) else fault { return .Err(fault) }
+            return .Ok(true)
+        }
+        const got = self.RequireReceiver(id) else fault { return .Err(fault) }
+        self.Send(got, NewPacket(PacketShare(), jsondoc.NoObject()).SetString("text", text))
+        .Ok(true)
+    }
+
+    fn ShareFiles(self, id String, uris cells.List<String>) Result<String, values.Fault> {
+        if uris.Size() == 0 {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Nothing to send")))
+        }
+        const peer = values.ValueOr<ForeignPeer>(self.Foreign().Get(id), NoForeignPeer())
+        if !peer.IsNull() && !self.Devices().Has(id) {
+            const got = self.SendForeign(peer, uris, .None) else fault { return .Err(fault) }
+            return .Ok(strings.Copy(got))
+        }
+        const got = self.RequireReceiver(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if d.Relayed() {
+            if !BondSupportedBy(d.Incoming()) {
+                return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_REACHABLE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot receive files over the internet"), d.Name())))
+            }
+            return .Ok(self.SendBonded(d, uris))
+        }
+        const tid = values.NewUuid()
+        const label = ServiceUrisLabel(uris)
+        discard self.Track(tid, d.IdValue(), label, 0, false)
+        self.EmitTransferStarted(tid, d.IdValue(), label, 0, false)
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const tid2 = strings.Copy(tid)
+        const uris2 = uris.Clone()
+        fibers.Start(fn() void capture($owner, $d2, $tid2, $uris2) {
+            owner.SendFiles(d2, tid2, uris2.Copy())
+        })
+        return .Ok(tid)
+    }
+
+    fn SendFiles(self, d Device, tid String, uris cells.List<String>) void {
+        const total = values.NewVar<i64>(0, fn(value i64) i64 { value })
+        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        for u in uris.Items() {
+            const f = platform.FileForUri(u)
+            files.Add(f.Clone())
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = platform.QueryInfo(f, true) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                total.Set(total.Get() + got.GetSize())
+                break
+            }
+        }
+        var before i64 = 0
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = TlsOwnCertificate(self.Config()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const ownValue = got.Clone()
+            for f in files.Items() {
+                if !d.Reachable() {
+                    failure = .Some(values.NewFault("GLib.IOError.NOT_CONNECTED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s disconnected"), d.Name())))
+                    break
+                }
+                const got2 = platform.QueryInfo(f, true) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const info = got2.Clone()
+                if info.GetFileType() != platform.FileKind.Regular {
+                    failure = .Some(values.NewFault("GLib.IOError.NOT_REGULAR_FILE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not a file"), info.GetDisplayName())))
+                    break
+                }
+                const size = info.GetSize()
+                const got3 = NewPayloadServer(self.System()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const server = got3.Clone()
+                const p = NewPacket(PacketShare(), jsondoc.NoObject())
+                discard p.SetString("filename", info.GetDisplayName())
+                discard p.SetInt("lastModified", values.LongOfU64(info.GetAttributeUint64("time::modified")) * 1000)
+                discard p.SetInt("numberOfFiles", i64.From(files.Size()))
+                discard p.SetInt("totalPayloadSize", total.Get())
+                p.SetPayloadSize(size)
+                p.SetPayloadPort(server.Port())
+                const got4 = streams.OpenFile(cells.OrEmpty(f.GetPath())) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const stream = got4.Clone()
+                self.Send(d, p)
+                const baseDone = before
+                const owner = self.Clone()
+                const tid2 = strings.Copy(tid)
+                const total2 = total.Clone()
+                const done = server.Serve(stream, size, ownValue, d.CertificatePem(), streams.NoCancellable(), NewProgressFunc(fn(done i64, t i64) void capture($owner, $tid2, baseDone, $total2) {
+                    owner.EmitTransferProgress(tid2, baseDone + done, total2.Get())
+                })) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                before += size
+                self.EmitTransferProgress(tid, before, total.Get())
+            }
+            if !failure.IsNone() break
+            self.EmitTransferFinished(tid, true, "")
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitTransferFinished(tid, false, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn SendClipboard(self, text String) Result<bool, values.Fault> {
+        if text == "" || text == self.LastClipboard() return .Ok(true)
+        self.SetLastClipboard(strings.Copy(text))
+        self.SetClipboardTime(values.RealMicros() / 1000)
+        if !self.Clipbox().IsNull() {
+            discard self.Clipbox().Publish(text, self.Config().DeviceName(), self.Config().ClipboardMinutes())
+        }
+        for d in self.Devices().Values().Items() {
+            if d.Reachable() && d.PluginEnabled("clipboard", self.System()) {
+                self.Send(d, NewPacket(PacketClipboard(), jsondoc.NoObject()).SetString("content", text))
+            }
+        }
+        .Ok(true)
+    }
+
+    fn SetActive(self, active bool) Result<bool, values.Fault> {
+        if active == self.LocalActive() && self.LocalActiveAt() != 0 return .Ok(true)
+        self.SetLocalActive(active)
+        self.SetLocalActiveAt(values.RealMicros() / 1000)
+        for d in self.Devices().Values().Items() {
+            if d.Reachable() && d.Paired() {
+                self.SendPresence(d)
+            }
+        }
+        .Ok(true)
+    }
+
+    fn SendPresence(self, d Device) void {
+        if !d.Incoming().Contains(PacketPresence()) return
+        if self.LocalActiveAt() == 0 {
+            self.SetLocalActiveAt(values.RealMicros() / 1000)
+        }
+        self.Send(d, NewPacket(PacketPresence(), jsondoc.NoObject()).SetBool("active", self.LocalActive()).SetInt("stamp", self.LocalActiveAt()))
+    }
+
+    fn HandlePresence(self, d Device, p Packet) void {
+        const active = p.GetBool("active", false)
+        const now = values.RealMicros() / 1000
+        var stamp = p.GetInt("stamp", now)
+        if stamp > now + 60000 || stamp <= 0 {
+            stamp = now
+        }
+        if d.InUse() == active && d.ActiveAt() == stamp return
+        d.SetInUse(active)
+        d.SetActiveAt(stamp)
+        self.EmitDeviceChanged(d.IdValue())
+    }
+
+    fn SetPluginEnabled(self, id String, plugin String, enabled bool) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if !d.Paired() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_PAIRED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not paired"), d.Name())))
+        }
+        if !DevicePlugins().Contains(plugin) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.Fill1(i18n.TrIn("singularity-nearby", "Unknown feature %s"), plugin)))
+        }
+        d.SetPlugin(plugin, enabled)
+        self.Save()
+        if plugin == SintyAiPlugin() && !enabled {
+            self.SintyAi().Forget(d)
+        }
+        if plugin == SintyAiPlugin() {
+            self.RefreshRelays()
+        }
+        if enabled && d.Reachable() {
+            self.OnConnected(d)
+        }
+        self.EmitDeviceChanged(id)
+        .Ok(true)
+    }
+
+    fn SetAlwaysAllowFiles(self, id String, allow bool) Result<bool, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if d.Record().IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_PAIRED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not paired"), d.Name())))
+        }
+        d.Record().SetAlwaysAllowFiles(allow)
+        self.Save()
+        self.EmitDeviceChanged(id)
+        .Ok(true)
+    }
+
+    fn AcceptTransfer(self, batchId String, always bool) Result<bool, values.Fault> {
+        const o = values.ValueOr<IncomingOffer>(self.Offers().Get(batchId), NoIncomingOffer())
+        if !o.IsNull() {
+            o.Decide(true)
+            return .Ok(true)
+        }
+        if self.PendingBluetooth().Has(batchId) {
+            values.ValueOr<PendingAnswer>(self.PendingBluetooth().Get(batchId), NoPendingAnswer()).Answer().Call(true)
+            return .Ok(true)
+        }
+        for b in self.Batches().Values().Items() {
+            if b.IdValue() == batchId {
+                self.Decide(b, Decision.Accepted, always)
+                return .Ok(true)
+            }
+        }
+        return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.TrIn("singularity-nearby", "Transfer expired")))
+    }
+
+    fn RejectTransfer(self, batchId String) Result<bool, values.Fault> {
+        const o = values.ValueOr<IncomingOffer>(self.Offers().Get(batchId), NoIncomingOffer())
+        if !o.IsNull() {
+            o.Decide(false)
+            return .Ok(true)
+        }
+        if self.PendingBluetooth().Has(batchId) {
+            values.ValueOr<PendingAnswer>(self.PendingBluetooth().Get(batchId), NoPendingAnswer()).Answer().Call(false)
+            return .Ok(true)
+        }
+        for b in self.Batches().Values().Items() {
+            if b.IdValue() == batchId {
+                self.Decide(b, Decision.Declined, false)
+                return .Ok(true)
+            }
+        }
+        return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.TrIn("singularity-nearby", "Transfer expired")))
+    }
+
+    fn RequestConversations(self, id String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("sms")) else fault { return .Err(fault) }
+        self.Send(got, NewPacket(PacketSmsConversations(), jsondoc.NoObject()))
+        .Ok(true)
+    }
+
+    fn RequestConversation(self, id String, thread i64) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("sms")) else fault { return .Err(fault) }
+        self.Send(got, NewPacket(PacketSmsConversation(), jsondoc.NoObject()).SetInt("threadID", thread))
+        .Ok(true)
+    }
+
+    fn GetConversations(self, id String) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        const latest = cells.Handles<SmsMessage>()
+        for list in d.Threads().Values().Items() {
+            if list.Size() > 0 {
+                latest.Add(list.At(list.Size() - 1))
+            }
+        }
+        latest.Sort(fn(a SmsMessage, b SmsMessage) i32 {
+            -1 if a.Date() > b.Date() else (1 if a.Date() < b.Date() else 0)
+        })
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for m in latest.Items() {
+            result.Add(m.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn GetMessages(self, id String, thread i64) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        const list = values.ValueOr<cells.List<SmsMessage>>(d.Threads().Get(format.I64(thread)), cells.NullList<SmsMessage>())
+        if !list.IsNull() {
+            for m in list.Items() {
+                result.Add(m.ToDict())
+            }
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn SendSms(self, id String, address String, body String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("sms")) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if cells.Strip(address) == "" || cells.Strip(body) == "" {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "A number and a message are needed")))
+        }
+        const p = NewPacket(PacketSmsRequest(), jsondoc.NoObject())
+        discard p.SetBool("sendSms", true)
+        discard p.SetString("phoneNumber", address)
+        discard p.SetString("messageBody", body)
+        discard p.SetInt("version", 2)
+        const arr = jsondoc.NewArray()
+        const a = jsondoc.NewObject()
+        a.SetStringMember("address", address)
+        arr.AddObjectElement(a)
+        p.Body().SetArrayMember("addresses", arr)
+        self.Send(d, p)
+        .Ok(true)
+    }
+
+    fn GetPlayers(self, id String) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for m in d.Players().Values().Items() {
+            result.Add(m.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn MediaAction(self, id String, player String, actionValue String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("mpris")) else fault { return .Err(fault) }
+        const d = got.Clone()
+        if !LocalMediaActions().Contains(actionValue) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "Unknown action %s"), actionValue)))
+        }
+        self.Send(d, NewPacket(PacketMprisRequest(), jsondoc.NoObject()).SetString("player", player).SetString("action", actionValue))
+        .Ok(true)
+    }
+
+    fn ListCommands(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for c in self.Config().Commands().Items() {
+            const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+            d.Set("key", c.Key())
+            d.Set("name", c.Name())
+            d.Set("command", c.Command())
+            result.Add(d.Clone())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn AddCommand(self, name String, command String) Result<String, values.Fault> {
+        if cells.Strip(name) == "" || cells.Strip(command) == "" {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "A name and a command are needed")))
+        }
+        const c = NewRunCommand(values.Replaced(values.NewUuid(), "-", ""), cells.Strip(name), cells.Strip(command))
+        self.Config().Commands().Add(c.Clone())
+        self.Save()
+        for d in self.Devices().Values().Items() {
+            if d.Reachable() && d.PluginEnabled("runcommand", self.System()) {
+                self.SendCommands(d)
+            }
+        }
+        return .Ok(c.Key())
+    }
+
+    fn RemoveCommand(self, key String) Result<bool, values.Fault> {
+        for c in self.Config().Commands().Items() {
+            if c.Key() == key {
+                discard self.Config().Commands().Remove(c)
+                self.Save()
+                break
+            }
+        }
+        for d in self.Devices().Values().Items() {
+            if d.Reachable() && d.PluginEnabled("runcommand", self.System()) {
+                self.SendCommands(d)
+            }
+        }
+        .Ok(true)
+    }
+
+    fn ListBluetoothDevices(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        return .Ok(ObexBluetoothDevices())
+    }
+
+    fn BluetoothSendFiles(self, address String, uris cells.List<String>) Result<String, values.Fault> {
+        if !self.Obex().Available() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.DISABLED", i18n.TrIn("singularity-nearby", "Bluetooth file transfer unavailable")))
+        }
+        if uris.Size() == 0 {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Nothing to send")))
+        }
+        const tid = values.NewUuid()
+        const label = ServiceUrisLabel(uris)
+        discard self.Track(tid, "bluetooth:" + address, label, 0, false)
+        self.EmitTransferStarted(tid, "bluetooth:" + address, label, 0, false)
+        const owner = self.Clone()
+        const tid2 = strings.Copy(tid)
+        const address2 = strings.Copy(address)
+        const uris2 = uris.Clone()
+        fibers.Start(fn() void capture($owner, $tid2, $address2, $uris2) {
+            owner.Obex().SendFiles(tid2, address2, uris2.Copy())
+        })
+        return .Ok(tid)
+    }
+
+    fn FindTransfer(self, id String) TransferInfo {
+        for t in self.Transfers().Items() {
+            if t.IdValue() == id return t.Clone()
+        }
+        return NoTransferInfo()
+    }
+
+    fn Track(self, id String, deviceId String, name String, size i64, incoming bool) TransferInfo {
+        const t = NewTransferInfo(id)
+        t.SetDeviceId(strings.Copy(deviceId))
+        t.SetName(strings.Copy(name))
+        t.SetTotal(size)
+        t.SetIncoming(incoming)
+        self.Transfers().Insert(0, t.Clone())
+        while self.Transfers().Size() > 40 {
+            var drop = -1
+            for i in range(self.Transfers().Size() - 1, 0 - 1, -1) {
+                if self.Transfers().At(i).State() != "running" && self.Transfers().At(i).State() != "waiting" {
+                    drop = i
+                    break
+                }
+            }
+            if drop < 0 break
+            discard self.Transfers().RemoveAt(drop)
+        }
+        return t
+    }
+
+    fn OnTransferProgress(self, id String, done i64, total i64) void {
+        const t = self.FindTransfer(id)
+        if t.IsNull() return
+        t.SetDone(done)
+        if total > 0 {
+            t.SetTotal(total)
+        }
+    }
+
+    fn OnTransferFinished(self, id String, ok bool, detail String) void {
+        const t = self.FindTransfer(id)
+        if t.IsNull() return
+        t.SetState("done" if ok else "failed")
+        t.SetDetail(strings.Copy(detail))
+        if ok && t.Total() > 0 {
+            t.SetDone(t.Total())
+        }
+    }
+
+    fn GetTransfers(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for t in self.Transfers().Items() {
+            result.Add(t.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn GetNotifications(self, id String) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        const got = self.Require(id) else fault { return .Err(fault) }
+        const d = got.Clone()
+        const sorted = cells.Handles<PhoneNotification>()
+        sorted.AddAll(d.Notifications().Values())
+        sorted.Sort(fn(a PhoneNotification, b PhoneNotification) i32 {
+            -1 if a.Time() > b.Time() else (1 if a.Time() < b.Time() else 0)
+        })
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for n in sorted.Items() {
+            result.Add(n.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn DismissNotification(self, id String, key String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("notifications")) else fault { return .Err(fault) }
+        const d = got.Clone()
+        const n = values.ValueOr<PhoneNotification>(d.Notifications().Get(key), NoPhoneNotification())
+        if n.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.TrIn("singularity-nearby", "That notification is gone")))
+        }
+        if !n.Clearable() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This notification cannot be dismissed")))
+        }
+        n.SetClosing(true)
+        discard d.Notifications().Unset(key)
+        self.Desktop().Close(n.LocalId())
+        self.Send(d, NewPacket(PacketNotificationRequest(), jsondoc.NoObject()).SetString("cancel", key))
+        self.EmitNotificationsChanged(d.IdValue())
+        .Ok(true)
+    }
+
+    fn ReplyNotification(self, id String, key String, message String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("notifications")) else fault { return .Err(fault) }
+        const d = got.Clone()
+        const n = values.ValueOr<PhoneNotification>(d.Notifications().Get(key), NoPhoneNotification())
+        if n.IsNull() {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.TrIn("singularity-nearby", "That notification is gone")))
+        }
+        if n.ReplyId() == "" || cells.Strip(message) == "" {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This notification takes no reply")))
+        }
+        self.Send(d, NewPacket(PacketNotificationReply(), jsondoc.NoObject()).SetString("requestReplyId", n.ReplyId()).SetString("message", message))
+        .Ok(true)
+    }
+
+    fn ActivateNotificationAction(self, id String, key String, actionValue String) Result<bool, values.Fault> {
+        const got = self.RequirePaired(id, .Some("notifications")) else fault { return .Err(fault) }
+        const d = got.Clone()
+        const n = values.ValueOr<PhoneNotification>(d.Notifications().Get(key), NoPhoneNotification())
+        if n.IsNull() || !n.Actions().Contains(actionValue) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.NOT_FOUND", i18n.TrIn("singularity-nearby", "That notification is gone")))
+        }
+        self.Send(d, NewPacket(PacketNotificationAction(), jsondoc.NoObject()).SetString("key", key).SetString("action", actionValue))
+        .Ok(true)
+    }
+
+    fn GetReceivedFiles(self) Result<cells.List<cells.Map<String, appcore.Variant>>, values.Fault> {
+        var result = cells.Handles<cells.Map<String, appcore.Variant>>()
+        for e in self.History().Entries().Items() {
+            result.Add(e.ToDict())
+        }
+        return .Ok(result.Copy())
+    }
+
+    fn ForgetReceivedFile(self, path String) Result<bool, values.Fault> {
+        self.History().Forget(path)
+        .Ok(true)
+    }
+
+    fn ClearReceivedFiles(self) Result<bool, values.Fault> {
+        self.History().Clear()
+        .Ok(true)
+    }
+}
+
+fn NoService() Service { Service { base = NoForeignHost() cell = cells.NullCell<serviceData>() } }
+
+fn serviceFields() serviceData {
+
+    serviceData {
+        config = NoUserConfig()
+        system = NoSystemConfig()
+        lan = NoLanProvider()
+        desktop = NoDesktop()
+        media = NoLocalMedia()
+        obex = NoObex()
+        ownPublicKey = values.NoOctets()
+        devices = cells.TextMap<Device>(fn(value Device) Device { value.Clone() })
+        batches = cells.TextMap<IncomingBatch>(fn(value IncomingBatch) IncomingBatch { value.Clone() })
+        addedAddresses = cells.Texts()
+        lastClipboard = ""
+        clipboardTime = 0
+        localActive = true
+        localActiveAt = 0
+        history = NoReceivedHistory()
+        transfers = cells.Handles<TransferInfo>()
+        sintyAi = NoSintyAi()
+        screen = NoSintyScreen()
+        appMove = NoAppMove()
+        appCast = NoAppCast()
+        draggedDevice = .None
+        draggedApp = .None
+        draggedMode = ""
+        draggedPid = 0
+        dragSerial = 0
+        input = NoInputShare()
+        relays = cells.TextMap<RelayClient>(fn(value RelayClient) RelayClient { value.Clone() })
+        visibility = NoVisibility()
+        owner = NoOwner()
+        bond = NoBond()
+        protocols = cells.Handles<ForeignProtocol>()
+        foreign = cells.TextMap<ForeignPeer>(fn(value ForeignPeer) ForeignPeer { value.Clone() })
+        offers = cells.TextMap<IncomingOffer>(fn(value IncomingOffer) IncomingOffer { value.Clone() })
+        bonds = cells.TextMap<RelayClient>(fn(value RelayClient) RelayClient { value.Clone() })
+        clipbox = NoClipBox()
+        pendingBluetooth = cells.TextMap<PendingAnswer>(fn(value PendingAnswer) PendingAnswer { value.Clone() })
+        collab = NoCollab()
+        devicesChangedEvent = cells.NewSignal<bool>()
+        deviceChangedEvent = cells.NewSignal<String>()
+        pairRequestedEvent = cells.NewSignal<servicePairRequested>()
+        clipboardReceivedEvent = cells.NewSignal<serviceClipboardReceived>()
+        transferRequestedEvent = cells.NewSignal<serviceTransferRequested>()
+        transferProgressEvent = cells.NewSignal<serviceTransferProgress>()
+        transferFinishedEvent = cells.NewSignal<serviceTransferFinished>()
+        conversationsChangedEvent = cells.NewSignal<String>()
+        mediaChangedEvent = cells.NewSignal<String>()
+        notificationsChangedEvent = cells.NewSignal<String>()
+        appArrivedEvent = cells.NewSignal<serviceAppArrived>()
+        transferStartedEvent = cells.NewSignal<serviceTransferStarted>()
+        receivedFilesChangedEvent = cells.NewSignal<bool>()
+        edgePushedEvent = cells.NewSignal<serviceEdgePushed>()
+        edgePressingEvent = cells.NewSignal<serviceEdgePressing>()
+        appDraggedEvent = cells.NewSignal<serviceAppDragged>()
+        relayChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshService() Service {
+    const cell0 = cells.NewCell(serviceFields())
+    Service { base = ForeignHost { cell = cells.NewCell(foreignHostFields()) sort = .Service(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewService(bus appcore.BusLink, config UserConfig, system SystemConfig) Result<Service, values.Fault> {
+    const made = freshService()
+    made.SetConfig(config.Clone())
+    made.SetSystem(system.Clone())
+    made.SetDesktop(NewDesktop(bus))
+    made.SetMedia(NewLocalMedia(bus))
+    const owner = made.Clone()
+    discard made.Media().OnChanged(fn(value1 String) void capture($owner) { discard owner.OnLocalMediaChanged(value1) })
+    made.SetObex(NewObex(bus))
+    made.Obex().SetReceiveFolder(config.ReceiveFolder())
+    const owner2 = made.Clone()
+    made.Obex().SetQuestionHandler(NewPushQuestion(fn(value1 String, value2 String, value3 String, value4 i64, value5 Answer) void capture($owner2) { owner2.AskBluetooth(value1, value2, value3, value4, value5) }))
+    const owner3 = made.Clone()
+    discard made.Obex().OnReceived(fn(path String, device String) void capture($owner3) {
+        owner3.History().Add(path, "", strings.Copy(device) if device != "" else i18n.TrIn("singularity-nearby", "Bluetooth"))
+        owner3.AnnounceReceived(path, strings.Copy(device) if device != "" else i18n.TrIn("singularity-nearby", "Bluetooth"))
+    })
+    const owner4 = made.Clone()
+    discard made.Obex().OnProgress(fn(i String, d i64, t i64) void capture($owner4) {
+        owner4.EmitTransferProgress(i, d, t)
+    })
+    const owner5 = made.Clone()
+    discard made.Obex().OnFinished(fn(i String, ok bool, msg String) void capture($owner5) {
+        owner5.EmitTransferFinished(i, ok, msg)
+    })
+    const got = CertsPublicKeyDer(config.CertificatePem()) else fault { return .Err(fault) }
+    made.SetOwnPublicKey(got.Clone())
+    made.SetHistory(NewReceivedHistory(cells.Or(values.EnvironmentText("SINGULARITY_NEARBY_HISTORY"), ReceivedHistoryDefaultFile())))
+    made.History().Load()
+    const owner7 = made.Clone()
+    discard made.History().OnChanged(fn() void capture($owner7) {
+        owner7.EmitReceivedFilesChanged()
+    })
+    const owner8 = made.Clone()
+    discard made.OnTransferProgress(fn(value1 String, value2 i64, value3 i64) void capture($owner8) { discard owner8.OnTransferProgress(value1, value2, value3) })
+    const owner9 = made.Clone()
+    discard made.OnTransferFinished(fn(value1 String, value2 bool, value3 String) void capture($owner9) { discard owner9.OnTransferFinished(value1, value2, value3) })
+    for r in config.Trusted().Values().Items() {
+        const d = NewDevice(r.IdValue())
+        d.SetRecord(r.Clone())
+        d.SetName(r.Name())
+        d.SetDeviceType(r.DeviceType())
+        d.SetProtocolVersion(r.ProtocolVersion())
+        d.SetPairState(PairState.Paired)
+        d.SetAddress(r.LastAddress())
+        made.Devices().Set(r.IdValue(), d.Clone())
+    }
+    made.SetVisibility(NewVisibility(config))
+    made.SetOwner(NewOwner(cells.Or(values.EnvironmentText("SINGULARITY_NEARBY_CONTACTS"), OwnerDefaultContactsDir())))
+    const owner10 = made.Clone()
+    const owner11 = made.Clone()
+    const config2 = config.Clone()
+    const config3 = config.Clone()
+    const owner12 = made.Clone()
+    const got2 = NewLanProvider(config, system, NewIdentityBuilder(fn() Packet capture($owner10) { owner10.BuildIdentity() }), NewIdentityBuilder(fn() Packet capture($owner11) { owner11.BuildPublicIdentity() }), NewTrustLookup(fn(id String) Option<String> capture($config2) {
+        const r2 = values.ValueOr<DeviceRecord>(config2.Trusted().Get(id), NoDeviceRecord())
+        return .Some(r2.Certificate()) if !r2.IsNull() else .None
+    }), NewAcceptPolicy(fn(id String, seen Packet) bool capture($config3, $owner12) {
+        if config3.Trusted().Has(id) return true
+        if !owner12.Visibility().ContactsValue() return false
+        var unpaired = 0
+        for d in owner12.Devices().Values().Items() {
+            if !d.Paired() && d.Reachable() {
+                unpaired += 1
+            }
+        }
+        if unpaired >= ServiceMaxUnpaired() return false
+        if owner12.Visibility().EveryoneValue() return true
+        return !seen.IsNull() && owner12.Owner().IsContact(cells.OrEmpty(seen.GetString("sintyOwner", .Some(""))))
+    })) else fault { return .Err(fault) }
+    made.SetLan(got2.Clone())
+    const owner13 = made.Clone()
+    discard made.Lan().OnLinkReady(fn(value1 Link) void capture($owner13) { discard owner13.OnLink(value1) })
+    const owner14 = made.Clone()
+    made.SetBond(NewBond(made.base, NewBondSend(fn(d Device, p Packet) void capture($owner14) {
+        owner14.Send(d, p)
+    })))
+    const owner15 = made.Clone()
+    discard made.Visibility().OnChanged(fn() void capture($owner15) { discard owner15.OnVisibilityChanged() })
+    const owner16 = made.Clone()
+    discard made.Owner().OnChanged(fn() void capture($owner16) {
+        owner16.RefreshDiscovery()
+        owner16.RefreshClipbox()
+        for d in owner16.Devices().Values().Items() {
+            if !d.Paired() && d.OwnerHash() != "" {
+                d.SetContactName(cells.Or(owner16.Owner().ContactName(d.OwnerHash()), ""))
+            }
+            if d.Reachable() && d.Paired() && !d.Relayed() {
+                owner16.ShareBond(d)
+            }
+        }
+        owner16.EmitDevicesChanged()
+    })
+    made.SetCollab(NewCollab(made, config.Dir()))
+    const owner17 = made.Clone()
+    made.SetSintyAi(NewSintyAi(NewSintyAiSend(fn(d Device, p Packet) void capture($owner17) {
+        owner17.Send(d, p)
+    }), cells.Or(values.EnvironmentText("SINTY_BINARY"), "/usr/bin/sinty"), values.JoinPath([UserStateDirectory(), "sinty-agent", "conversations"])))
+    const owner18 = made.Clone()
+    const owner20 = made.Clone()
+    const config4 = config.Clone()
+    made.SetScreen(NewSintyScreen(NewScreenSend(fn(d Device, p Packet) void capture($owner18) {
+        owner18.Send(d, p)
+    }), NewScreenAsk(fn(summary String, body String, allow String, answer NotificationAction) void capture($owner20) {
+        const hints = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        hints.Set("urgency", VariantByte(2))
+        const owner19 = owner20.Clone()
+        const summary2 = strings.Copy(summary)
+        const body2 = strings.Copy(body)
+        const allow2 = strings.Copy(allow)
+        const hints2 = hints.Clone()
+        const answer4 = answer.Clone()
+        fibers.Start(fn() void capture($owner19, $summary2, $body2, $allow2, $hints2, $answer4) {
+            const answer2 = answer4.Clone()
+            const answer3 = answer4.Clone()
+            const outcome = owner19.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), summary2, body2, cells.TextsOf(["accept", strings.Copy(allow2), "decline", i18n.TrIn("singularity-nearby", "Not Now")]), hints2, 0, NewNotificationAction(fn(actionValue String) void capture($answer2) {
+                answer2.Call(actionValue)
+            }), NoNotificationReply(), NewNotificationClosed(fn(reason u32) void capture($answer3) {
+                answer3.Call("closed")
+            }), -1)
+            if outcome == 0 {
+                answer4.Call("closed")
+            }
+        })
+    }), NewScreenName(fn() String capture($config4) {
+        config4.DeviceName()
+    }), NewScreenRoute(fn(d Device) InetAddress {
+        d.Link().Address() if !d.Link().IsNull() && !d.Link().Relayed() else NoInetAddress()
+    }), ServiceSystemBus(), cells.Or(values.EnvironmentText("SINTY_SCREEN_BINARY"), "/usr/bin/sinty-screen"), values.JoinPath([values.UserDataDirectory(), "sinty-screen"])))
+    const owner21 = made.Clone()
+    discard made.Screen().OnCapabilitiesChanged(fn() void capture($owner21) {
+        owner21.RefreshDiscovery()
+        owner21.EmitDevicesChanged()
+    })
+    const owner22 = made.Clone()
+    discard made.Screen().OnViewingChanged(fn(d Device) void capture($owner22) {
+        owner22.EmitDeviceChanged(d.IdValue())
+    })
+    const owner24 = made.Clone()
+    discard made.Screen().OnFailed(fn(d Device, message String) void capture($owner24) {
+        const owner23 = owner24.Clone()
+        const d2 = d.Clone()
+        const message2 = strings.Copy(message)
+        fibers.Start(fn() void capture($owner23, $d2, $message2) {
+            discard owner23.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Cannot Share the Screen with %s"), d2.Name()), message2, cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    })
+    const owner25 = made.Clone()
+    const config5 = config.Clone()
+    made.SetInput(NewInputShare(made.Screen(), NewInputDevices(fn() cells.List<Device> capture($owner25) {
+        owner25.Devices().Values()
+    }), NewScreenName(fn() String capture($config5) {
+        config5.DeviceName()
+    }), cells.Or(values.EnvironmentText("SINTY_SCREEN_BINARY"), "/usr/bin/sinty-screen"), values.JoinPath([values.UserDataDirectory(), "sinty-screen", "input"]), config.Dir()))
+    const owner26 = made.Clone()
+    discard made.Input().OnChanged(fn(id String) void capture($owner26) {
+        if owner26.Devices().Has(id) {
+            owner26.EmitDeviceChanged(id)
+        }
+    })
+    const owner27 = made.Clone()
+    discard made.Input().OnPushed(fn(output String, side String, position f64, length f64) void capture($owner27) {
+        owner27.EmitEdgePushed(output, side, position, length)
+    })
+    const owner28 = made.Clone()
+    discard made.Input().OnPressing(fn(id String, output String, side String, position f64, progress f64) void capture($owner28) {
+        const d = values.ValueOr<Device>(owner28.Devices().Get(id), NoDevice())
+        owner28.EmitEdgePressing(id, d.Name() if !d.IsNull() else "", output, side, position, progress)
+    })
+    const owner30 = made.Clone()
+    discard made.Input().OnFailed(fn(d Device, message String) void capture($owner30) {
+        const owner29 = owner30.Clone()
+        const d2 = d.Clone()
+        const message2 = strings.Copy(message)
+        fibers.Start(fn() void capture($owner29, $d2, $message2) {
+            discard owner29.Desktop().SendNotification(i18n.TrIn("singularity-nearby", "Nearby"), DesktopAppId(), i18n.Fill1(i18n.TrIn("singularity-nearby", "Cannot Place %s Beside This Screen"), d2.Name()), message2, cells.Texts(), cells.NullMap<String, appcore.Variant>(), 0, NoNotificationAction(), NoNotificationReply(), NoNotificationClosed(), -1)
+        })
+    })
+    const owner32 = made.Clone()
+    discard made.Input().OnWindowDragged(fn(id String, stateValue String, appId String, pid i32, output String, side String, fraction f64) void capture($owner32) {
+        const owner31 = owner32.Clone()
+        const id2 = strings.Copy(id)
+        const stateValue2 = strings.Copy(stateValue)
+        const appId2 = strings.Copy(appId)
+        const output2 = strings.Copy(output)
+        const side2 = strings.Copy(side)
+        fibers.Start(fn() void capture($owner31, $id2, $stateValue2, $appId2, pid, $output2, $side2, fraction) {
+            owner31.WindowDragged(id2, stateValue2, appId2, pid, output2, side2, fraction)
+        })
+    })
+    const owner33 = made.Clone()
+    discard made.OnDevicesChanged(fn() void capture($owner33) {
+        owner33.Input().Refresh()
+    })
+    const owner34 = made.Clone()
+    discard made.Screen().OnCapabilitiesChanged(fn() void capture($owner34) {
+        owner34.Input().Refresh()
+    })
+    const owner35 = made.Clone()
+    made.SetAppMove(NewAppMove(NewMoveSend(fn(d Device, p Packet) void capture($owner35) {
+        owner35.Send(d, p)
+    }), NewMoveRoute(fn(d Device) bool {
+        !d.Link().IsNull() && !d.Link().Relayed()
+    }), NewTlsMovePayload(config, system).base, bus, config, values.HomeDirectory()))
+    const owner36 = made.Clone()
+    discard made.AppMove().OnStarted(fn(tid String, d Device, appId String, incoming bool) void capture($owner36) {
+        const name = ServiceAppLabel(appId)
+        discard owner36.Track(tid, d.IdValue(), name, 0, incoming)
+        owner36.EmitTransferStarted(tid, d.IdValue(), name, 0, incoming)
+    })
+    const owner37 = made.Clone()
+    discard made.AppMove().OnProgress(fn(tid String, done i64, total i64) void capture($owner37) {
+        owner37.EmitTransferProgress(tid, done, total)
+    })
+    const owner38 = made.Clone()
+    discard made.AppMove().OnFinished(fn(tid String, ok bool, message String) void capture($owner38) {
+        owner38.EmitTransferFinished(tid, ok, message)
+    })
+    const owner39 = made.Clone()
+    discard made.AppMove().OnArrived(fn(d Device, appId String) void capture($owner39) {
+        owner39.EmitAppArrived(d.IdValue(), appId)
+    })
+    const owner40 = made.Clone()
+    made.SetAppCast(NewAppCast(NewMoveSend(fn(d Device, p Packet) void capture($owner40) {
+        owner40.Send(d, p)
+    }), NewCastAddress(fn(d Device) InetAddress {
+        d.Link().Address() if !d.Link().IsNull() && !d.Link().Relayed() else NoInetAddress()
+    }), config, cells.Or(values.EnvironmentText("SINTY_SCREEN_BINARY"), "/usr/bin/sinty-screen")))
+    made.AppCast().SetListen(":" + format.I32(system.TransferPortMin()) + "-" + format.I32(system.TransferPortMax()))
+    const owner41 = made.Clone()
+    discard made.AppCast().OnStarted(fn(tid String, d Device, appId String, incoming bool) void capture($owner41) {
+        const name = ServiceAppLabel(appId)
+        discard owner41.Track(tid, d.IdValue(), name, 0, incoming)
+        owner41.EmitTransferStarted(tid, d.IdValue(), name, 0, incoming)
+    })
+    const owner42 = made.Clone()
+    discard made.AppCast().OnFinished(fn(tid String, ok bool, message String) void capture($owner42) {
+        owner42.EmitTransferFinished(tid, ok, message)
+    })
+    const owner43 = made.Clone()
+    discard made.SintyAi().OnWake(fn(d Device, kind String) void capture($owner43) {
+        const relay = values.ValueOr<RelayClient>(owner43.Relays().Get(d.IdValue()), NoRelayClient())
+        if !relay.IsNull() && !d.Record().IsNull() {
+            const relay2 = relay.Clone()
+            const d2 = d.Clone()
+            const kind2 = strings.Copy(kind)
+            fibers.Start(fn() void capture($relay2, $d2, $kind2) {
+                relay2.Push(d2.Record().PushToken(), kind2)
+            })
+        }
+    })
+    .Ok(made)
+}
+
+fn ServicePairTimeout() i32 { 30 }
+
+fn ServiceIdleLink() i32 { 120 }
+
+fn ServiceAllowedClockSkew() i64 { 1800 }
+
+fn ServiceMaxUnpaired() i32 { 42 }
+
+@threadlocal
+var serviceOpenableSchemesKept cells.List<String> = cells.TextsOf(["http", "https", "mailto", "tel", "geo", "sms"])
+
+fn ServiceOpenableSchemes() cells.List<String> { serviceOpenableSchemesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn ServiceRelayOff() String { "off" }
+
+fn ServiceAppend(list cells.List<String>, item String) cells.List<String> {
+    var out = list.Copy()
+    out.Add(strings.Copy(item))
+    return out.Copy()
+}
+
+fn ServiceAppendAll(list cells.List<String>, items cells.List<String>) cells.List<String> {
+    var out = list.Copy()
+    for item in items.Items() {
+        out.Add(strings.Copy(item))
+    }
+    return out.Copy()
+}
+
+fn ServiceSystemBus() appcore.BusLink {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = ConnectBus(true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return got.Clone()
+    }
+    match failure {
+        Some(e): {
+            values.Debug("nearby: no system bus: " + e.Message)
+            return appcore.NoBusLink()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn ServiceRelayAllows(p Packet) bool {
+    if strings.StartsWith(p.PacketType(), SintyAiPrefix()) || strings.StartsWith(p.PacketType(), BondPrefix()) return true
+    return p.PacketType() == PacketShare() && !p.HasPayload() && !p.Has("filename")
+}
+
+fn ServiceRandomSecret() Result<String, values.Fault> {
+    const got = CryptoRandom(32) else fault { return .Err(fault) }
+    return .Ok(values.EncodeBase64(got))
+}
+
+fn ServiceJsonInt(o jsondoc.Object, key String) i64 {
+    if !o.HasMember(key) return 0
+    const n = o.GetMember(key)
+    if n.GetNodeType() != jsondoc.NodeType.Value return 0
+    const t = n.GetValueKind()
+    if t == jsondoc.ValueKind.Int return n.GetInt()
+    if t == jsondoc.ValueKind.Real return values.LongOfF64(n.GetDouble())
+    if t == jsondoc.ValueKind.Text {
+        var v i64 = 0
+        if values.TryLong(cells.OrEmpty(n.GetString()), &v) return v
+    }
+    return 0
+}
+
+fn ServiceAppLabel(appId String) String {
+    const info = FindAppInfo(appId + ".desktop")
+    return info.GetDisplayName() if !info.IsNull() else strings.Copy(appId)
+}
+
+fn ServiceUrisLabel(uris cells.List<String>) String {
+    const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    for u in uris.Items() {
+        files.Add(platform.FileForUri(u))
+    }
+    return ServiceFilesLabel(files)
+}
+
+fn ServiceFilesLabel(files cells.List<platform.File>) String {
+    if files.Size() != 1 return i18n.Fill1(i18n.TrNIn("singularity-nearby", "%d file", "%d files", files.Size()), format.I32(files.Size()))
+    return cells.Or(files.At(0).GetBasename(), i18n.TrIn("singularity-nearby", "File"))
+}

@@ -1,0 +1,81 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+struct providerData {
+    link appcore.BusLink
+    name String
+    path String
+}
+
+/// Another program that brings people to work with.
+struct CollabProvider {
+    cell cells.Cell<providerData>
+
+    fn Clone(self) CollabProvider { CollabProvider { cell = self.cell.Clone() } }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn link(self) appcore.BusLink { cells.Read(self.cell, fn(data providerData) appcore.BusLink { data.link.Clone() }) }
+
+    fn name(self) String { cells.Read(self.cell, fn(data providerData) String { strings.Copy(data.name) }) }
+
+    fn path(self) String { cells.Read(self.cell, fn(data providerData) String { strings.Copy(data.path) }) }
+
+    /// Returns the people the program knows.
+    fn ListPeople(self) Result<cells.List<CollabPerson>, values.Fault> {
+        const reply = self.link().Call(self.name(), self.path(), CollabProviderInterface(), "ListPeople", appcore.NoVariant(), "(aa{sv})", -1) else fault {
+            return .Err(fault)
+        }
+        const people = cells.Handles<CollabPerson>()
+        const list = reply.GetChildValue(0)
+        var index = 0
+        while index < list.NChildren() {
+            const entry = list.GetChildValue(index)
+            index += 1
+            const person = NewCollabPerson()
+            person.SetIdValue(entryText(entry, "id", ""))
+            person.SetName(entryText(entry, "name", person.IdValue()))
+            person.SetDeviceType(entryText(entry, "device-type", "computer"))
+            person.SetFull(true)
+            if person.IdValue() != "" { people.Add(person) }
+        }
+        .Ok(people)
+    }
+
+    fn Send(self, person String, message String) Result<bool, values.Fault> {
+        const args = appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(person), appcore.VariantString(message)]))
+        const reply = self.link().Call(self.name(), self.path(), CollabProviderInterface(), "Send", args, "", -1) else fault { return .Err(fault) }
+        discard reply
+        .Ok(true)
+    }
+
+    fn OnPeopleChanged(self, $run fn() void) void {
+        discard self.link().Subscribe(self.name(), CollabProviderInterface(), "PeopleChanged", self.path(),
+            fn(sender String, path String, member String, given appcore.Variant) void capture($run) { run() })
+    }
+
+    fn OnReceived(self, $run fn(String, String) void) void {
+        discard self.link().Subscribe(self.name(), CollabProviderInterface(), "Received", self.path(),
+            fn(sender String, path String, member String, given appcore.Variant) void capture($run) {
+                run(given.GetChildValue(0).GetString(), given.GetChildValue(1).GetString())
+            })
+    }
+}
+
+fn entryText(entry appcore.Variant, key String, missing String) String {
+    const found = entry.LookupValue(key, "")
+    if found.IsNull() { strings.Copy(missing) } else { found.GetString() }
+}
+
+fn NoCollabProvider() CollabProvider { CollabProvider { cell = cells.NullCell<providerData>() } }
+
+/// Reaches the program with that name on the bus of the session.
+fn ReachCollabProvider(name String, path String) Result<CollabProvider, values.Fault> {
+    const link = ConnectBus(false) else fault { return .Err(fault) }
+    .Ok(CollabProvider { cell = cells.NewCell(providerData { link = link name = strings.Copy(name) path = strings.Copy(path) }) })
+}

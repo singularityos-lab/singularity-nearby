@@ -1,0 +1,1027 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.sharinghost
+import sinty.streams
+import sinty.values
+import sit
+import std.bytes
+import std.format
+import std.text as strings
+
+struct localSendData {
+    server LocalServer
+    udp NetSocket
+    leaving cells.Map<String, SourceFunc>
+    sessions cells.Map<String, LocalSendSession>
+    peers cells.Map<String, ForeignPeer>
+    announceSource u32
+    scanning bool
+    port i32
+    group String
+    certificate streams.Certificate
+    fingerprint String
+}
+
+struct LocalSend implements cells.Handle<LocalSend> {
+    base ForeignProtocol
+    cell cells.Cell<localSendData>
+
+    fn Clone(self) LocalSend { LocalSend { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other LocalSend) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Server(self) LocalServer { cells.Read(self.cell, fn(data localSendData) LocalServer { data.server.Clone() }) }
+
+    fn SetServer(self, value LocalServer) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.server = value.Clone() }) }
+
+    fn Udp(self) NetSocket { cells.Read(self.cell, fn(data localSendData) NetSocket { data.udp.Clone() }) }
+
+    fn SetUdp(self, value NetSocket) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.udp = value.Clone() }) }
+
+    /// What to do when a request ends before its time.
+    fn Leaving(self) cells.Map<String, SourceFunc> { cells.Read(self.cell, fn(data localSendData) cells.Map<String, SourceFunc> { data.leaving.Clone() }) }
+
+    fn Sessions(self) cells.Map<String, LocalSendSession> { cells.Read(self.cell, fn(data localSendData) cells.Map<String, LocalSendSession> { data.sessions.Clone() }) }
+
+    fn SetSessions(self, value cells.Map<String, LocalSendSession>) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.sessions = value.Clone() }) }
+
+    fn Peers(self) cells.Map<String, ForeignPeer> { cells.Read(self.cell, fn(data localSendData) cells.Map<String, ForeignPeer> { data.peers.Clone() }) }
+
+    fn SetPeers(self, value cells.Map<String, ForeignPeer>) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.peers = value.Clone() }) }
+
+    fn AnnounceSource(self) u32 { cells.Read(self.cell, fn(data localSendData) u32 { data.announceSource }) }
+
+    fn SetAnnounceSource(self, value u32) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.announceSource = value }) }
+
+    fn Scanning(self) bool { cells.Read(self.cell, fn(data localSendData) bool { data.scanning }) }
+
+    fn SetScanning(self, value bool) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.scanning = value }) }
+
+    fn Port(self) i32 { cells.Read(self.cell, fn(data localSendData) i32 { data.port }) }
+
+    fn SetPort(self, value i32) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.port = value }) }
+
+    fn Group(self) String { cells.Read(self.cell, fn(data localSendData) String { strings.Copy(data.group) }) }
+
+    fn SetGroup(self, value String) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.group = strings.Copy(value) }) }
+
+    fn Certificate(self) streams.Certificate { cells.Read(self.cell, fn(data localSendData) streams.Certificate { data.certificate.Clone() }) }
+
+    fn SetCertificate(self, value streams.Certificate) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.certificate = value.Clone() }) }
+
+    fn Fingerprint(self) String { cells.Read(self.cell, fn(data localSendData) String { strings.Copy(data.fingerprint) }) }
+
+    fn SetFingerprint(self, value String) void { self.cell.Edit(fn(&data localSendData) void capture(value) { data.fingerprint = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return "localsend"
+    }
+
+    fn Start(self) bool {
+        const secure = sharinghost.CredentialsFromPem(self.Certificate().Pem(), self.Certificate().PrivateKeyPem()) else problem {
+            values.Warn("localsend: cannot serve on " + format.I32(self.Port()) + ": " + problem)
+            return false
+        }
+        const server = sharinghost.NewHttpServer(.Some($secure))
+        const starting = self.Clone()
+        server.OnStarted(fn(msg sharinghost.Exchange) void capture($starting) { starting.OnRequestStarted(msg) })
+        const asked = self.Clone()
+        server.OnRequest(fn(msg sharinghost.Exchange) void capture($asked) { routeRequest(asked, msg) })
+        const over = self.Clone()
+        server.OnFinished(fn(msg sharinghost.Exchange) void capture($over) { requestOver(over, msg) })
+        const taken = server.Listen("", values.UintOfI32(self.Port())) else problem {
+            values.Warn("localsend: cannot serve on " + format.I32(self.Port()) + ": " + problem)
+            server.Close()
+            return false
+        }
+        discard taken
+        self.SetServer(NewLocalServer(server))
+        self.OpenMulticast()
+        self.VisibilityChanged()
+        true
+    }
+
+    fn Stop(self) void {
+        if self.AnnounceSource() != 0 { discard sit.RemoveSource(self.AnnounceSource()) }
+        self.SetAnnounceSource(0)
+        self.Udp().Close()
+        self.SetUdp(NoNetSocket())
+        for s in self.Sessions().Values().Items() { s.Offer().Cancel() }
+        self.Sessions().Clear()
+        self.Server().Close()
+        self.SetServer(NoLocalServer())
+    }
+
+    fn VisibilityChanged(self) void {
+        if self.AnnounceSource() != 0 {
+            discard sit.RemoveSource(self.AnnounceSource())
+        }
+        self.SetAnnounceSource(0)
+        if !self.base.Host().VisibleToEveryone() return
+        self.Announce(true)
+        const owner = self.Clone()
+        self.SetAnnounceSource(sit.AddTimeoutSeconds(0, 30, fn() bool capture($owner) {
+            owner.Announce(true)
+            return true
+        }))
+    }
+
+    fn Scan(self) void {
+        if self.base.Host().VisibleToEveryone() {
+            self.Announce(true)
+        } else {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.Sweep()
+            })
+        }
+    }
+
+    fn OwnInfo(self, withPort bool) jsondoc.Object {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("alias", self.base.Host().OwnName())
+        o.SetStringMember("version", LocalSendVersion())
+        o.SetStringMember("deviceModel", "Sinty")
+        const t = self.base.Host().OwnType()
+        o.SetStringMember("deviceType", "mobile" if t == "phone" || t == "tablet" else "desktop")
+        o.SetStringMember("fingerprint", self.Fingerprint())
+        if withPort {
+            o.SetIntMember("port", i64.From(self.Port()))
+            o.SetStringMember("protocol", "https")
+        }
+        o.SetBooleanMember("download", false)
+        return o
+    }
+
+    fn Learn(self, info jsondoc.Object, address String, fallbackPort i32) ForeignPeer {
+        const fp = LocalSendNormalizeFingerprint(info.GetStringMemberWithDefault("fingerprint", ""))
+        if fp == "" || fp == self.Fingerprint() return NoForeignPeer()
+        var alias = PacketFilterName(.Some(info.GetStringMemberWithDefault("alias", "")))
+        if alias == "" {
+            alias = i18n.TrIn("singularity-nearby", "LocalSend Device")
+        }
+        const pid = "localsend:" + values.Down(cells.Substring(fp, 0, numeric.MinInt(cells.Length(fp), 32)))
+        var peer = values.ValueOr<ForeignPeer>(self.Peers().Get(pid), NoForeignPeer())
+        if peer.IsNull() {
+            peer = NewForeignPeer(pid, self.IdValue())
+            self.Peers().Set(strings.Copy(pid), peer.Clone())
+        }
+        peer.SetName(strings.Copy(alias))
+        peer.SetDeviceType(LocalSendKindOf(info.GetStringMemberWithDefault("deviceType", "desktop")))
+        peer.SetAddress(strings.Copy(address))
+        const p = values.IntOfI64(info.GetIntMember("port")) if info.HasMember("port") else fallbackPort
+        peer.SetPort(p if p > 0 && p < 65536 else self.Port())
+        peer.SetScheme("http" if info.GetStringMemberWithDefault("protocol", "https") == "http" else "https")
+        peer.SetFingerprint(strings.Copy(fp))
+        peer.Touch()
+        self.base.Host().PeerSeen(peer)
+        return peer
+    }
+
+    fn OpenMulticast(self) void {
+        const socket = ListenToGroup(self.Group(), values.UshortOfI32(self.Port()), 1) else e {
+            values.Warn("localsend: multicast on " + format.I32(self.Port()) + ": " + e.Message)
+            self.SetUdp(NoNetSocket())
+            return
+        }
+        const owner = self.Clone()
+        socket.OnReadable(fn() void capture($owner) { owner.ReceiveMulticast() })
+        self.SetUdp(socket)
+    }
+
+    fn ReceiveMulticast(self) void {
+        if self.Udp().IsNull() return
+        const got = self.Udp().Receive(65536) else { return }
+        if got.Sender.IsNull() || got.Data.Size() <= 0 return
+        const info = LocalSendParseObject(got.Data)
+        if info.IsNull() return
+        const peer = self.Learn(info, got.Sender.ToText(), self.Port())
+        if peer.IsNull() return
+        const asks = info.GetBooleanMemberWithDefault("announce", false) || info.GetBooleanMemberWithDefault("announcement", false)
+        if asks && self.Host().VisibleToEveryone() {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture($owner, $peer) { owner.RegisterWith(peer) })
+        }
+    }
+
+    fn Announce(self, asks bool) void {
+        const o = self.OwnInfo(true)
+        o.SetBooleanMember("announce", asks)
+        o.SetBooleanMember("announcement", asks)
+        const data = values.OctetsOfText(LocalSendToJson(o))
+        const port = values.UshortOfI32(self.Port())
+        var sent = false
+        for entry in NetifList().Items() {
+            const f = cells.Split(entry, "\t", 0)
+            match SendOnce(f.At(1), 0, Reach { Ttl = 4 Loopback = true }, self.Group(), port, data) {
+                Ok(done): { sent = sent || done }
+                Err(e): { values.Debug("localsend: announce on " + f.At(0) + ": " + e.Message) }
+            }
+        }
+        if sent || self.Udp().IsNull() return
+        match self.Udp().SendTo(self.Group(), port, data) {
+            Ok(done): { discard done }
+            Err(e): { values.Debug("localsend: announce: " + e.Message) }
+        }
+    }
+
+    fn UrlOf(self, peer ForeignPeer, path String) String {
+        const hostPart = "[" + peer.Address() + "]" if strings.Contains(peer.Address(), ":") else peer.Address()
+        return peer.Scheme() + "://" + hostPart + ":" + format.I32(peer.Port()) + path
+    }
+
+    fn RegisterWith(self, peer ForeignPeer) void {
+        const request = newRequest("POST", self.UrlOf(peer, LocalSendApi() + "register"), peer, "application/json")
+        match request.Send(values.OctetsOfText(LocalSendToJson(self.OwnInfo(true))), streams.NoCancellable()) {
+            Ok(reply): {
+                if reply.Status != 200 return
+                const info = LocalSendParseObject(reply.Body)
+                if !info.IsNull() { discard self.Learn(info, peer.Address(), peer.Port()) }
+            }
+            Err(e): { values.Debug("localsend: register with " + peer.Address() + ": " + e.Message) }
+        }
+    }
+
+    fn Sweep(self) void {
+        if self.Scanning() return
+        self.SetScanning(true)
+        const targets = cells.Texts()
+        for entry in NetifList().Items() {
+            const f = cells.Split(entry, "\t", 0)
+            const octets = cells.Split(f.At(1), ".", 0)
+            if octets.Size() != 4 continue
+            const prefix = octets.At(0) + "." + octets.At(1) + "." + octets.At(2) + "."
+            for i in range(1, 255, 1) {
+                const a = prefix + format.I32(i)
+                if a != f.At(1) {
+                    targets.Add(strings.Copy(a))
+                }
+            }
+        }
+        const probe = appcore.NewHttpSession()
+        probe.SetTimeout(2)
+        var i = 0
+        while i < targets.Size() {
+            const pending = values.NewIntVar(0)
+            const waiting = values.NewFlagVar(false)
+            const j = values.NewIntVar(i)
+            while j.Get() < numeric.MinInt(i + LocalSendScanParallel(), targets.Size()) {
+                pending.Set(pending.Get() + 1)
+                const waiting2 = fibers.Current()
+                const resume = NewSourceFunc(fn() bool capture($waiting2) {
+                    waiting2.Resume()
+                    false
+                })
+                const owner = self.Clone()
+                const probe2 = probe.Clone()
+                const targets2 = targets.Clone()
+                const j2 = j.Clone()
+                const pending2 = pending.Clone()
+                const waiting3 = waiting.Clone()
+                const resume2 = resume.Clone()
+                fibers.Start(fn() void capture($owner, $probe2, $targets2, $j2, $pending2, $waiting3, $resume2) {
+                    owner.ProbeOne(probe2, targets2.At(j2.Get()))
+                    pending2.Set(pending2.Get() - 1)
+                    if pending2.Get() == 0 && waiting3.Get() {
+                        discard resume2.Call()
+                    }
+                })
+                j.Set(j.Get() + 1)
+            }
+            if pending.Get() > 0 {
+                waiting.Set(true)
+                fibers.Pause()
+            }
+            i += LocalSendScanParallel()
+        }
+        self.SetScanning(false)
+    }
+
+    fn ProbeOne(self, probe appcore.HttpSession, address String) void {
+        for scheme in cells.TextsOf(["https", "http"]).Items() {
+            const request = PeerRequest {
+                Method = "GET" Address = scheme + "://" + address + ":" + format.I32(self.Port()) + LocalSendApi() + "info" Fingerprint = "" Kind = "" Seconds = 2
+            }
+            match request.Send(values.NewOctets(0), streams.NoCancellable()) {
+                Ok(reply): {
+                    if reply.Status != 200 return
+                    const info = LocalSendParseObject(reply.Body)
+                    if info.IsNull() return
+                    if !info.HasMember("protocol") { info.SetStringMember("protocol", scheme) }
+                    discard self.Learn(info, address, self.Port())
+                    return
+                }
+                Err(e): {
+                    if e.Matches("GLib.IOError.CONNECTION_REFUSED") || e.Matches("GLib.IOError.TIMED_OUT") || e.Matches("GLib.IOError.HOST_UNREACHABLE") return
+                }
+            }
+        }
+    }
+
+    fn OnRegister(self, s LocalServer, msg sharinghost.Exchange, path String, query cells.Map<String, String>) void {
+        if msg.Method() != "POST" {
+            msg.SetStatus(405, "")
+            return
+        }
+        if !self.base.Host().VisibleToEveryone() {
+            msg.SetStatus(403, "")
+            return
+        }
+        const info = LocalSendParseObject(bodyOf(msg))
+        if !info.IsNull() {
+            discard self.Learn(info, msg.Peer(), self.Port())
+        }
+        LocalSendReplyJson(msg, 200, self.OwnInfo(false))
+    }
+
+    fn OnInfo(self, s LocalServer, msg sharinghost.Exchange, path String, query cells.Map<String, String>) void {
+        if !self.base.Host().VisibleToEveryone() {
+            msg.SetStatus(403, "")
+            return
+        }
+        LocalSendReplyJson(msg, 200, self.OwnInfo(false))
+    }
+
+    fn OnPrepare(self, s LocalServer, msg sharinghost.Exchange, path String, query cells.Map<String, String>) void {
+        if msg.Method() != "POST" {
+            msg.SetStatus(405, "")
+            return
+        }
+        if !self.base.Host().VisibleToEveryone() {
+            msg.SetStatus(403, "")
+            return
+        }
+        for other in self.Sessions().Values().Items() {
+            if !other.Finished() {
+                msg.SetStatus(409, "")
+                return
+            }
+        }
+        const body = LocalSendParseObject(bodyOf(msg))
+        if body.IsNull() || !body.HasMember("files") || body.GetMember("files").GetNodeType() != jsondoc.NodeType.Object {
+            msg.SetStatus(400, "")
+            return
+        }
+        const info = body.GetObjectMember("info") if body.HasMember("info") && body.GetMember("info").GetNodeType() == jsondoc.NodeType.Object else jsondoc.NewObject()
+        const remote = msg.Peer()
+        const peer = self.Learn(info, remote, self.Port())
+        var sender Option<String> = .Some(PacketFilterName(.Some(info.GetStringMemberWithDefault("alias", ""))))
+        if cells.IsText(sender, "") {
+            sender = .Some(strings.Copy(remote))
+        }
+        const ls = NewLocalSendSession(NewIncomingOffer(self.IdValue(), cells.OrEmpty(sender)), remote)
+        ls.Offer().SetDeviceType(LocalSendKindOf(info.GetStringMemberWithDefault("deviceType", "desktop")))
+        if !peer.IsNull() {
+            ls.SetPeerId(peer.IdValue())
+            ls.Offer().SetPeerId(peer.IdValue())
+        }
+        const files = body.GetObjectMember("files")
+        const text = values.NewTextVar("")
+        const count = values.NewIntVar(0)
+        const count2 = count.Clone()
+        const text2 = text.Clone()
+        const ls2 = ls.Clone()
+        files.ForeachMember(fn(o jsondoc.Object, key String, node jsondoc.Node) void capture($count2, $text2, $ls2) {
+            if node.GetNodeType() != jsondoc.NodeType.Object return
+            const f = node.GetObject()
+            count2.Set(count2.Get() + 1)
+            const typeValue = f.GetStringMemberWithDefault("fileType", "")
+            const preview = f.GetStringMember("preview") if f.HasMember("preview") && f.GetMember("preview").GetValueKind() == jsondoc.ValueKind.Text else ""
+            if strings.StartsWith(typeValue, "text/plain") && preview != "" {
+                text2.Set(strings.Copy(preview))
+            }
+            const incoming = ls2.Offer().AddFile(f.GetStringMemberWithDefault("fileName", key), f.GetIntMember("size") if f.HasMember("size") else -1)
+            ls2.Files().Set(strings.Copy(key), incoming.Clone())
+        })
+        if count.Get() == 0 {
+            msg.SetStatus(400, "")
+            return
+        }
+        const messageOnly = count.Get() == 1 && text.Get() != ""
+        if messageOnly {
+            ls.Offer().Files().Clear()
+            ls.Files().Clear()
+            ls.Offer().SetText(text.Get())
+        }
+        self.Sessions().Set(ls.IdValue(), ls.Clone())
+        msg.Hold()
+        const asked = ls.Clone()
+        self.Leaving().Set(format.U64(msg.Id()), NewSourceFunc(fn() bool capture($asked) {
+            if asked.Offer().Decision() == Decision.Undecided { asked.Offer().Cancel() }
+            false
+        }))
+        self.base.Host().Offer(ls.Offer())
+        const ls3 = ls.Clone()
+        const msg2 = msg.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($ls3, $msg2, $owner, messageOnly) {
+            const outcome = ls3.Offer().Wait()
+            const ok = outcome
+            discard owner.Leaving().Unset(format.U64(msg2.Id()))
+            if !ok {
+                ls3.SetFinished(true)
+                discard owner.Sessions().Unset(ls3.IdValue())
+                msg2.SetStatus(403, "")
+                msg2.Respond()
+                return
+            }
+            if messageOnly {
+                ls3.SetFinished(true)
+                discard owner.Sessions().Unset(ls3.IdValue())
+                owner.base.Host().OfferText(ls3.Offer())
+                msg2.SetStatus(204, "")
+                msg2.Respond()
+                return
+            }
+            const reply = jsondoc.NewObject()
+            reply.SetStringMember("sessionId", ls3.IdValue())
+            const tokens = jsondoc.NewObject()
+            const table = ls3.Files()
+            for key in table.Keys().Items() {
+                const token = values.NewUuid()
+                ls3.Tokens().Set(strings.Copy(key), strings.Copy(token))
+                tokens.SetStringMember(key, token)
+            }
+            reply.SetObjectMember("files", tokens)
+            ls3.Expire()
+            LocalSendReplyJson(msg2, 200, reply)
+            msg2.Respond()
+        })
+    }
+
+    fn SessionFor(self, query cells.Map<String, String>, remote String) LocalSendSession {
+        if query.IsNull() return NoLocalSendSession()
+        const sid = query.Get("sessionId")
+        if sid.IsNone() return NoLocalSendSession()
+        const ls = values.ValueOr<LocalSendSession>(self.Sessions().Get(cells.OrEmpty(sid)), NoLocalSendSession())
+        if ls.IsNull() || ls.Remote() != remote return NoLocalSendSession()
+        return ls
+    }
+
+    fn OnRequestStarted(self, msg sharinghost.Exchange) void {
+        if msg.Path() != LocalSendApi() + "upload" { return }
+        const query = queryOf(msg)
+        const ls = self.SessionFor(query, msg.Peer())
+        if ls.IsNull() || ls.Offer().Decision() != Decision.Accepted { return }
+        const fileId = query.Get("fileId") else { return }
+        const token = query.Get("token") else { return }
+        if !cells.IsText(ls.Tokens().Get(fileId), token) || ls.Receiving().Has(fileId) { return }
+        const incoming = values.ValueOr<IncomingFile>(ls.Files().Get(fileId), NoIncomingFile())
+        if incoming.IsNull() || incoming.Complete() { return }
+        const stream = ReplacePrivately(incoming.Staging()) else e {
+            values.Warn("localsend: staging " + incoming.Staging() + ": " + e.Message)
+            return
+        }
+        const target = NewLocalSendReceive(incoming, stream)
+        ls.Receiving().Set(strings.Copy(fileId), target.Clone())
+        const owner = self.Clone()
+        const session = ls.Clone()
+        const file = incoming.Clone()
+        const kept = target.Clone()
+        msg.OnChunk(fn(chunk bytes.Bytes) void capture($owner, $session, $file, $kept) {
+            if kept.Failed() { return }
+            var written i64 = 0
+            const done = kept.Stream().WriteAll(values.OctetsOfBytes(chunk), &written, streams.NoCancellable()) else e {
+                kept.SetFailed(true)
+                kept.SetError(e.Message)
+                return
+            }
+            discard done
+            kept.SetDone(kept.Done() + written)
+            if file.Size() >= 0 && kept.Done() > file.Size() {
+                kept.SetFailed(true)
+                kept.SetError(i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is larger than announced"), file.Filename()))
+                return
+            }
+            owner.base.Host().OfferProgress(session.Offer(), file, kept.Done())
+        })
+        const host = self.Clone()
+        self.Leaving().Set(format.U64(msg.Id()), NewSourceFunc(fn() bool capture($host, $ls, $fileId, $incoming, $target) {
+            if !incoming.Complete() && !target.Closed() {
+                target.Close()
+                discard ls.Receiving().Unset(fileId)
+                discard values.RemoveFile(incoming.Staging())
+                incoming.SetFailed(true)
+                host.base.Host().OfferFileDone(ls.Offer(), incoming, false, i18n.TrIn("singularity-nearby", "The sender stopped"))
+            }
+            false
+        }))
+    }
+
+    fn OnUpload(self, s LocalServer, msg sharinghost.Exchange, path String, query cells.Map<String, String>) void {
+        if msg.Method() != "POST" {
+            msg.SetStatus(405, "")
+            return
+        }
+        const ls = self.SessionFor(query, msg.Peer())
+        const fileId = query.Get("fileId") if !query.IsNull() else .None
+        if ls.IsNull() || fileId.IsNone() || !ls.Receiving().Has(cells.OrEmpty(fileId)) {
+            msg.SetStatus(403, "")
+            return
+        }
+        const target = values.ValueOr<LocalSendReceive>(ls.Receiving().Get(cells.OrEmpty(fileId)), NoLocalSendReceive())
+        target.Close()
+        const incoming = target.File()
+        const ok = !target.Failed() && (incoming.Size() < 0 || target.Done() == incoming.Size())
+        if ok {
+            incoming.SetComplete(true)
+            self.base.Host().OfferFileDone(ls.Offer(), incoming, true, "")
+            msg.SetStatus(200, "")
+        } else {
+            incoming.SetFailed(true)
+            discard values.RemoveFile(incoming.Staging())
+            self.base.Host().OfferFileDone(ls.Offer(), incoming, false, target.Error() if target.Error() != "" else i18n.Fill1(i18n.TrIn("singularity-nearby", "%s arrived incomplete"), incoming.Filename()))
+            msg.SetStatus(500, "")
+        }
+        var all = true
+        for f in ls.Files().Values().Items() {
+            if !f.Complete() && !f.Failed() {
+                all = false
+            }
+        }
+        if all {
+            ls.SetFinished(true)
+            discard self.Sessions().Unset(ls.IdValue())
+        }
+    }
+
+    fn OnCancel(self, s LocalServer, msg sharinghost.Exchange, path String, query cells.Map<String, String>) void {
+        const ls = self.SessionFor(query, msg.Peer())
+        if ls.IsNull() {
+            msg.SetStatus(200, "")
+            return
+        }
+        ls.SetFinished(true)
+        discard self.Sessions().Unset(ls.IdValue())
+        const table = ls.Files()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const f = entry.Clone()
+            if f.Complete() || f.Failed() continue
+            f.SetFailed(true)
+            const target = values.ValueOr<LocalSendReceive>(ls.Receiving().Get(key), NoLocalSendReceive())
+            if !target.IsNull() {
+                target.Close()
+            }
+            discard values.RemoveFile(f.Staging())
+            self.base.Host().OfferFileDone(ls.Offer(), f, false, i18n.TrIn("singularity-nearby", "The sender cancelled"))
+        }
+        ls.Offer().Cancel()
+        msg.SetStatus(200, "")
+    }
+
+    fn Send(self, peer ForeignPeer, files cells.List<platform.File>, text Option<String>, cancellable streams.Cancellable, progress SendProgress) Result<bool, values.Fault> {
+        const request = jsondoc.NewObject()
+        request.SetObjectMember("info", self.OwnInfo(true))
+        const entries = jsondoc.NewObject()
+        const ids = cells.Texts()
+        const sources = cells.TextMap<platform.File>(fn(value platform.File) platform.File { value.Clone() })
+        const sizes = cells.TextMap<i64>(fn(value i64) i64 { value })
+        const total = values.NewVar<i64>(0, fn(value i64) i64 { value })
+        if !text.IsNone() {
+            const fid = values.NewUuid()
+            const e = jsondoc.NewObject()
+            e.SetStringMember("id", fid)
+            e.SetStringMember("fileName", fid + ".txt")
+            e.SetIntMember("size", i64.From(cells.Length(cells.OrEmpty(text))))
+            e.SetStringMember("fileType", "text/plain")
+            e.SetStringMember("preview", cells.OrEmpty(text))
+            entries.SetObjectMember(fid, e)
+            ids.Add(strings.Copy(fid))
+            sizes.Set(strings.Copy(fid), i64.From(cells.Length(cells.OrEmpty(text))))
+            total.Set(i64.From(cells.Length(cells.OrEmpty(text))))
+        } else {
+            var result i64 = 0
+            const got = ForeignProtocolDescribe(files, &result) else fault { return .Err(fault) }
+            total.Set(result)
+            const infos = got.Clone()
+            for i in range(0, files.Size(), 1) {
+                const fid = values.NewUuid()
+                const e = jsondoc.NewObject()
+                e.SetStringMember("id", fid)
+                e.SetStringMember("fileName", infos.At(i).GetDisplayName())
+                e.SetIntMember("size", infos.At(i).GetSize())
+                e.SetStringMember("fileType", ForeignProtocolMimeOf(infos.At(i)))
+                entries.SetObjectMember(fid, e)
+                ids.Add(strings.Copy(fid))
+                sources.Set(strings.Copy(fid), files.At(i))
+                sizes.Set(strings.Copy(fid), infos.At(i).GetSize())
+            }
+        }
+        request.SetObjectMember("files", entries)
+        const prepare = newRequest("POST", self.UrlOf(peer, LocalSendApi() + "prepare-upload"), peer, "application/json")
+        const reply = prepare.Send(values.OctetsOfText(LocalSendToJson(request)), cancellable) else fault { return .Err(fault) }
+        if reply.Status == 204 {
+            progress.Call(total.Get(), total.Get())
+            return .Ok(true)
+        }
+        if reply.Status != 200 { return .Err(refusal(peer, reply.Status)) }
+        const answer = LocalSendParseObject(reply.Body)
+        if answer.IsNull() || !answer.HasMember("sessionId") || !answer.HasMember("files") {
+            return .Err(values.NewFault("GLib.IOError.INVALID_DATA", i18n.Fill1(i18n.TrIn("singularity-nearby", "Unexpected reply from %s"), peer.Name())))
+        }
+        const sid = answer.GetStringMember("sessionId")
+        const tokens = answer.GetObjectMember("files")
+        const sent = self.sendParts(peer, ids, tokens, sid, sources, sizes, total.Get(), text, cancellable, progress) else e {
+            const cancel = newRequest("POST", self.UrlOf(peer, LocalSendApi() + "cancel?sessionId=" + platform.UriEscape(sid, "", true)), peer, "")
+            discard cancel.Send(values.NewOctets(0), streams.NoCancellable())
+            return .Err(e)
+        }
+        discard sent
+        .Ok(true)
+    }
+
+    fn sendParts(
+        self, peer ForeignPeer, ids cells.List<String>, tokens jsondoc.Object, sid String, sources cells.Map<String, platform.File>,
+        sizes cells.Map<String, i64>, total i64, text Option<String>, cancellable streams.Cancellable, progress SendProgress
+    ) Result<bool, values.Fault> {
+        var before i64 = 0
+        for fid in ids.Items() {
+            const size = values.ValueOr<i64>(sizes.Get(fid), 0)
+            if !tokens.HasMember(fid) {
+                before += size
+                continue
+            }
+            const query = "sessionId=" + platform.UriEscape(sid, "", true) + "&fileId=" + platform.UriEscape(fid, "", true) +
+                "&token=" + platform.UriEscape(tokens.GetStringMember(fid), "", true)
+            const upload = newRequest("POST", self.UrlOf(peer, LocalSendApi() + "upload?" + query), peer, "application/octet-stream")
+            const body = partBody(text, values.ValueOr<platform.File>(sources.Get(fid), platform.NoFile())) else fault { return .Err(fault) }
+            const done = values.NewVar<i64>(0, fn(value i64) i64 { value })
+            const teller = progress.Clone()
+            const start = before
+            const reply = upload.SendStream(body, size, cancellable, fn(count i64) void capture($done, $teller, start, total) {
+                done.Set(done.Get() + count)
+                teller.Call(start + done.Get(), total)
+            }) else fault { return .Err(fault) }
+            if reply.Status != 200 {
+                return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill2(i18n.TrIn("singularity-nearby", "%s refused %s"), peer.Name(), fid)))
+            }
+            before += size
+            progress.Call(before, total)
+        }
+        .Ok(true)
+    }
+}
+
+fn NoLocalSend() LocalSend { LocalSend { base = NoForeignProtocol() cell = cells.NullCell<localSendData>() } }
+
+fn localSendFields() localSendData {
+
+    localSendData {
+        server = NoLocalServer()
+        udp = NoNetSocket()
+        leaving = cells.TextMap<SourceFunc>(fn(value SourceFunc) SourceFunc { value.Clone() })
+        sessions = cells.TextMap<LocalSendSession>(fn(value LocalSendSession) LocalSendSession { value.Clone() })
+        peers = cells.TextMap<ForeignPeer>(fn(value ForeignPeer) ForeignPeer { value.Clone() })
+        announceSource = 0
+        scanning = false
+        port = 0
+        group = ""
+        certificate = streams.NoCertificate()
+        fingerprint = ""
+    }
+}
+
+fn freshLocalSend() LocalSend {
+    const cell0 = cells.NewCell(localSendFields())
+    LocalSend { base = ForeignProtocol { cell = cells.NewCell(foreignProtocolFields()) sort = .LocalSend(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewLocalSend(host ForeignHost, certificate streams.Certificate, port i32, group String) LocalSend {
+    const made = freshLocalSend()
+    made.base.SetHost(host.Clone())
+    made.SetCertificate(certificate.Clone())
+    made.SetPort(port)
+    made.SetGroup(strings.Copy(group))
+    made.SetFingerprint(LocalSendFingerprintOf(made.Certificate()))
+    made
+}
+
+fn LocalSendVersion() String { "2.1" }
+
+fn LocalSendApi() String { "/api/localsend/v2/" }
+
+fn LocalSendMaxJson() i32 { 1024 * 1024 }
+
+fn LocalSendScanParallel() i32 { 32 }
+
+fn LocalSendFingerprintOf(cert streams.Certificate) String {
+    return values.Up(platform.ComputeForOctets(platform.ChecksumType.Sha256, cert.Data()))
+}
+
+fn LocalSendNormalizeFingerprint(fp String) String {
+    return values.Up(cells.Strip(values.Replaced(fp, ":", "")))
+}
+
+fn LocalSendToJson(o jsondoc.Object) String {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    const gen = jsondoc.NewGenerator()
+    gen.SetRoot(node)
+    return gen.ToData()
+}
+
+fn LocalSendParseObject(data values.Octets) jsondoc.Object {
+    if data.Size() == 0 || data.Size() > LocalSendMaxJson() return jsondoc.NoObject()
+    var failure Option<values.Fault> = .None
+    while true {
+        const parser = jsondoc.NewParser()
+        const got = parser.LoadFromData(data.Text()) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const root = parser.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return jsondoc.NoObject()
+        return root.GetObject()
+    }
+    match failure {
+        Some(e): {
+            return jsondoc.NoObject()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn LocalSendKindOf(deviceType String) String {
+    if deviceType == "mobile" return "phone"
+    if deviceType == "web" return "computer"
+    return "computer"
+}
+
+fn LocalSendReplyJson(msg sharinghost.Exchange, status u32, body jsondoc.Object) void {
+    msg.SetStatus(values.IntOfU32(status), "")
+    if !body.IsNull() { msg.SetResponse("application/json", values.OctetsOfText(LocalSendToJson(body)).ToBytes()) }
+}
+
+struct localSendReceiveData {
+    file IncomingFile
+    stream streams.OutputStream
+    done i64
+    failed bool
+    closed bool
+    error String
+}
+
+struct LocalSendReceive implements cells.Handle<LocalSendReceive> {
+    cell cells.Cell<localSendReceiveData>
+
+    fn Clone(self) LocalSendReceive { LocalSendReceive { cell = self.cell.Clone() } }
+
+    fn Same(self, other LocalSendReceive) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn File(self) IncomingFile { cells.Read(self.cell, fn(data localSendReceiveData) IncomingFile { data.file.Clone() }) }
+
+    fn SetFile(self, value IncomingFile) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.file = value.Clone() }) }
+
+    fn Stream(self) streams.OutputStream { cells.Read(self.cell, fn(data localSendReceiveData) streams.OutputStream { data.stream.Clone() }) }
+
+    fn SetStream(self, value streams.OutputStream) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.stream = value.Clone() }) }
+
+    fn Done(self) i64 { cells.Read(self.cell, fn(data localSendReceiveData) i64 { data.done }) }
+
+    fn SetDone(self, value i64) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.done = value }) }
+
+    fn Failed(self) bool { cells.Read(self.cell, fn(data localSendReceiveData) bool { data.failed }) }
+
+    fn SetFailed(self, value bool) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.failed = value }) }
+
+    fn Closed(self) bool { cells.Read(self.cell, fn(data localSendReceiveData) bool { data.closed }) }
+
+    fn SetClosed(self, value bool) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.closed = value }) }
+
+    fn Error(self) String { cells.Read(self.cell, fn(data localSendReceiveData) String { strings.Copy(data.error) }) }
+
+    fn SetError(self, value String) void { self.cell.Edit(fn(&data localSendReceiveData) void capture(value) { data.error = strings.Copy(value) }) }
+
+    fn Close(self) void {
+        if self.Closed() return
+        self.SetClosed(true)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Stream().Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.SetFailed(true)
+                self.SetError(strings.Copy(e.Message))
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoLocalSendReceive() LocalSendReceive { LocalSendReceive { cell = cells.NullCell<localSendReceiveData>() } }
+
+fn localSendReceiveFields() localSendReceiveData {
+
+    localSendReceiveData {
+        file = NoIncomingFile()
+        stream = streams.NoOutputStream()
+        done = 0
+        failed = false
+        closed = false
+        error = ""
+    }
+}
+
+fn freshLocalSendReceive() LocalSendReceive {
+
+    LocalSendReceive { cell = cells.NewCell(localSendReceiveFields()) }
+}
+
+fn NewLocalSendReceive(file IncomingFile, stream streams.OutputStream) LocalSendReceive {
+    const made = freshLocalSendReceive()
+    made.SetFile(file.Clone())
+    made.SetStream(stream.Clone())
+    made
+}
+
+struct localSendSessionData {
+    id String
+    offer IncomingOffer
+    remote String
+    peerId String
+    finished bool
+    files cells.Map<String, IncomingFile>
+    tokens cells.Map<String, String>
+    receiving cells.Map<String, LocalSendReceive>
+}
+
+struct LocalSendSession implements cells.Handle<LocalSendSession> {
+    cell cells.Cell<localSendSessionData>
+
+    fn Clone(self) LocalSendSession { LocalSendSession { cell = self.cell.Clone() } }
+
+    fn Same(self, other LocalSendSession) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data localSendSessionData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Offer(self) IncomingOffer { cells.Read(self.cell, fn(data localSendSessionData) IncomingOffer { data.offer.Clone() }) }
+
+    fn SetOffer(self, value IncomingOffer) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.offer = value.Clone() }) }
+
+    fn Remote(self) String { cells.Read(self.cell, fn(data localSendSessionData) String { strings.Copy(data.remote) }) }
+
+    fn SetRemote(self, value String) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.remote = strings.Copy(value) }) }
+
+    fn PeerId(self) String { cells.Read(self.cell, fn(data localSendSessionData) String { strings.Copy(data.peerId) }) }
+
+    fn SetPeerId(self, value String) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.peerId = strings.Copy(value) }) }
+
+    fn Finished(self) bool { cells.Read(self.cell, fn(data localSendSessionData) bool { data.finished }) }
+
+    fn SetFinished(self, value bool) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.finished = value }) }
+
+    fn Files(self) cells.Map<String, IncomingFile> { cells.Read(self.cell, fn(data localSendSessionData) cells.Map<String, IncomingFile> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.Map<String, IncomingFile>) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Tokens(self) cells.Map<String, String> { cells.Read(self.cell, fn(data localSendSessionData) cells.Map<String, String> { data.tokens.Clone() }) }
+
+    fn SetTokens(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.tokens = value.Clone() }) }
+
+    fn Receiving(self) cells.Map<String, LocalSendReceive> { cells.Read(self.cell, fn(data localSendSessionData) cells.Map<String, LocalSendReceive> { data.receiving.Clone() }) }
+
+    fn SetReceiving(self, value cells.Map<String, LocalSendReceive>) void { self.cell.Edit(fn(&data localSendSessionData) void capture(value) { data.receiving = value.Clone() }) }
+
+    fn Expire(self) void {
+        const owner = self.Clone()
+        discard sit.AddTimeoutSeconds(0, values.UintOfI32(LocalSendSessionIdleSeconds()), fn() bool capture($owner) {
+            owner.SetFinished(true)
+            return false
+        })
+    }
+}
+
+fn NoLocalSendSession() LocalSendSession { LocalSendSession { cell = cells.NullCell<localSendSessionData>() } }
+
+fn localSendSessionFields() localSendSessionData {
+
+    localSendSessionData {
+        id = values.NewUuid()
+        offer = NoIncomingOffer()
+        remote = ""
+        peerId = ""
+        finished = false
+        files = cells.TextMap<IncomingFile>(fn(value IncomingFile) IncomingFile { value.Clone() })
+        tokens = cells.TextTable()
+        receiving = cells.TextMap<LocalSendReceive>(fn(value LocalSendReceive) LocalSendReceive { value.Clone() })
+    }
+}
+
+fn freshLocalSendSession() LocalSendSession {
+
+    LocalSendSession { cell = cells.NewCell(localSendSessionFields()) }
+}
+
+fn NewLocalSendSession(offer IncomingOffer, remote String) LocalSendSession {
+    const made = freshLocalSendSession()
+    made.SetOffer(offer.Clone())
+    made.SetRemote(strings.Copy(remote))
+    made
+}
+
+fn LocalSendSessionIdleSeconds() i32 { 600 }
+
+/// Makes a request to another device, whose certificate must be the one it announced.
+fn newRequest(method String, address String, peer ForeignPeer, kind String) PeerRequest {
+    PeerRequest {
+        Method = strings.Copy(method) Address = strings.Copy(address) Fingerprint = if peer.IsNull() { "" } else { peer.Fingerprint() }
+        Kind = strings.Copy(kind) Seconds = 0
+    }
+}
+
+/// Says why a device does not take the files.
+fn refusal(peer ForeignPeer, status u32) values.Fault {
+    if status == 401 { return values.NewFault("GLib.IOError.PERMISSION_DENIED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s asks for a PIN"), peer.Name())) }
+    if status == 403 { return values.NewFault("GLib.IOError.PERMISSION_DENIED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s declined"), peer.Name())) }
+    if status == 409 { return values.NewFault("GLib.IOError.BUSY", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is receiving from someone else"), peer.Name())) }
+    values.NewFault("GLib.IOError.FAILED", i18n.Fill2(i18n.TrIn("singularity-nearby", "%s answered %u"), peer.Name(), format.U32(status)))
+}
+
+fn partBody(text Option<String>, file platform.File) Result<streams.InputStream, values.Fault> {
+    if !text.IsNone() { return .Ok(streams.InputFromOctets(values.OctetsOfText(cells.OrEmpty(text)))) }
+    streams.OpenFile(cells.OrEmpty(file.GetPath()))
+}
+
+fn bodyOf(message sharinghost.Exchange) values.Octets { values.OctetsOfBytes(message.Body()) }
+
+/// Reads the names and values after the question mark; a missing part gives the missing table.
+fn queryOf(message sharinghost.Exchange) cells.Map<String, String> {
+    const text = message.Query()
+    if text == "" { return cells.NullMap<String, String>() }
+    const found = cells.TextTable()
+    for pair in cells.Split(text, "&", 0).Items() {
+        const middle = cells.IndexOfChar(pair, 61, 0)
+        if middle < 0 { return cells.NullMap<String, String>() }
+        const name = platform.UriUnescape(cells.Substring(pair, 0, middle), "") else { return cells.NullMap<String, String>() }
+        const value = platform.UriUnescape(cells.Substring(pair, middle + 1, -1), "") else { return cells.NullMap<String, String>() }
+        found.Set(name, value)
+    }
+    found
+}
+
+/// Tells whether an address is the one of a handler or below it.
+fn under(path String, handler String) bool { path == handler || strings.StartsWith(path, handler + "/") }
+
+fn routeRequest(host LocalSend, message sharinghost.Exchange) void {
+    const path = message.Path()
+    const query = queryOf(message)
+    const server = host.Server()
+    message.SetHeader("Server", "Sinty")
+    if under(path, LocalSendApi() + "register") {
+        host.OnRegister(server, message, path, query)
+        return
+    }
+    if under(path, LocalSendApi() + "info") || under(path, "/api/localsend/v1/info") {
+        host.OnInfo(server, message, path, query)
+        return
+    }
+    if under(path, LocalSendApi() + "prepare-upload") {
+        host.OnPrepare(server, message, path, query)
+        return
+    }
+    if under(path, LocalSendApi() + "upload") {
+        host.OnUpload(server, message, path, query)
+        return
+    }
+    if under(path, LocalSendApi() + "cancel") {
+        host.OnCancel(server, message, path, query)
+        return
+    }
+    message.SetStatus(404, "")
+}
+
+/// Runs what was left for the end of a request.
+fn requestOver(host LocalSend, message sharinghost.Exchange) void {
+    const key = format.U64(message.Id())
+    const last = host.Leaving().Get(key) else { return }
+    discard host.Leaving().Unset(key)
+    discard last.Call()
+}

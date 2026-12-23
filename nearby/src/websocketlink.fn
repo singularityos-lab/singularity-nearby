@@ -1,0 +1,11 @@
+package main
+
+import sinty.appcore
+import sinty.streams
+import sinty.values
+import sinty.websocket
+
+/// Opens the web socket of a relay.
+fn ConnectWebSocket(message appcore.HttpMessage, cancellable streams.Cancellable) Result<websocket.Connection, values.Fault> {
+    websocket.NewClient(message.Address()).Connect(cancellable)
+}

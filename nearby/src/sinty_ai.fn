@@ -1,0 +1,750 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct sintyAiWake {
+    d Device
+    kind String
+}
+
+struct sintyAiSendData {
+    run fn(Device, Packet) void
+}
+
+struct SintyAiSend implements cells.Handle<SintyAiSend> {
+    cell cells.Cell<sintyAiSendData>
+
+    fn Clone(self) SintyAiSend { SintyAiSend { cell = self.cell.Clone() } }
+
+    fn Same(self, other SintyAiSend) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data sintyAiSendData) void capture(d, p) { runSintyAiSend(data.run, d, p) }) }
+}
+
+fn NoSintyAiSend() SintyAiSend { SintyAiSend { cell = cells.NullCell<sintyAiSendData>() } }
+
+fn NewSintyAiSend($run fn(Device, Packet) void) SintyAiSend { SintyAiSend { cell = cells.NewCell<sintyAiSendData>(sintyAiSendData { run = run }) } }
+
+fn runSintyAiSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+
+struct sintyAiData {
+    send SintyAiSend
+    binary String
+    store String
+    bus appcore.BusLink
+    device Device
+    conversation String
+    label String
+    job streams.Subprocess
+    stoppedHere bool
+    forwarded cells.Set<u32>
+    waitingFor String
+    pendingConfirm Packet
+    openConfirm Packet
+    pendingReply Packet
+    wakeEvent cells.Signal<sintyAiWake>
+}
+
+struct SintyAi implements cells.Handle<SintyAi> {
+    cell cells.Cell<sintyAiData>
+
+    fn Clone(self) SintyAi { SintyAi { cell = self.cell.Clone() } }
+
+    fn Same(self, other SintyAi) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Send(self) SintyAiSend { cells.Read(self.cell, fn(data sintyAiData) SintyAiSend { data.send.Clone() }) }
+
+    fn SetSend(self, value SintyAiSend) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.send = value.Clone() }) }
+
+    fn Binary(self) String { cells.Read(self.cell, fn(data sintyAiData) String { strings.Copy(data.binary) }) }
+
+    fn SetBinary(self, value String) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.binary = strings.Copy(value) }) }
+
+    fn Store(self) String { cells.Read(self.cell, fn(data sintyAiData) String { strings.Copy(data.store) }) }
+
+    fn SetStore(self, value String) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.store = strings.Copy(value) }) }
+
+    fn Bus(self) appcore.BusLink { cells.Read(self.cell, fn(data sintyAiData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Device(self) Device { cells.Read(self.cell, fn(data sintyAiData) Device { data.device.Clone() }) }
+
+    fn SetDevice(self, value Device) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.device = value.Clone() }) }
+
+    fn Conversation(self) String { cells.Read(self.cell, fn(data sintyAiData) String { strings.Copy(data.conversation) }) }
+
+    fn SetConversation(self, value String) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.conversation = strings.Copy(value) }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data sintyAiData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn Job(self) streams.Subprocess { cells.Read(self.cell, fn(data sintyAiData) streams.Subprocess { data.job.Clone() }) }
+
+    fn SetJob(self, value streams.Subprocess) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.job = value.Clone() }) }
+
+    fn StoppedHere(self) bool { cells.Read(self.cell, fn(data sintyAiData) bool { data.stoppedHere }) }
+
+    fn SetStoppedHere(self, value bool) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.stoppedHere = value }) }
+
+    fn Forwarded(self) cells.Set<u32> { cells.Read(self.cell, fn(data sintyAiData) cells.Set<u32> { data.forwarded.Clone() }) }
+
+    fn SetForwarded(self, value cells.Set<u32>) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.forwarded = value.Clone() }) }
+
+    fn WaitingFor(self) String { cells.Read(self.cell, fn(data sintyAiData) String { strings.Copy(data.waitingFor) }) }
+
+    fn SetWaitingFor(self, value String) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.waitingFor = strings.Copy(value) }) }
+
+    fn PendingConfirm(self) Packet { cells.Read(self.cell, fn(data sintyAiData) Packet { data.pendingConfirm.Clone() }) }
+
+    fn SetPendingConfirm(self, value Packet) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.pendingConfirm = value.Clone() }) }
+
+    fn OpenConfirm(self) Packet { cells.Read(self.cell, fn(data sintyAiData) Packet { data.openConfirm.Clone() }) }
+
+    fn SetOpenConfirm(self, value Packet) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.openConfirm = value.Clone() }) }
+
+    fn PendingReply(self) Packet { cells.Read(self.cell, fn(data sintyAiData) Packet { data.pendingReply.Clone() }) }
+
+    fn SetPendingReply(self, value Packet) void { self.cell.Edit(fn(&data sintyAiData) void capture(value) { data.pendingReply = value.Clone() }) }
+
+    fn OnWake(self, $handler fn(Device, String) void) u64 { cells.Read(self.cell, fn(data sintyAiData) cells.Signal<sintyAiWake> { data.wakeEvent.Clone() }).Connect(fn(value sintyAiWake) void capture($handler) { handler(value.d, value.kind) }) }
+
+    fn EmitWake(self, d Device, kind String) void { cells.Read(self.cell, fn(data sintyAiData) cells.Signal<sintyAiWake> { data.wakeEvent.Clone() }).Emit(sintyAiWake { d = d.Clone() kind = strings.Copy(kind) }) }
+
+    fn ForgetWake(self, id u64) void { cells.Read(self.cell, fn(data sintyAiData) cells.Signal<sintyAiWake> { data.wakeEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data sintyAiData) cells.Signal<sintyAiWake> { data.wakeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Busy(self) bool {
+        return !self.Job().IsNull()
+    }
+
+    fn Handle(self, d Device, p Packet) void {
+        const subject = p.PacketType()
+        if subject == SintyAiConversations() {
+            self.Send().Call(d, self.Conversations())
+        }
+        if subject == SintyAiHistory() {
+            self.Send().Call(d, self.History(cells.OrEmpty(p.GetString("conversation", .Some("")))))
+        }
+        if subject == SintyAiAsk() {
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            const p2 = p.Clone()
+            fibers.Start(fn() void capture($owner, $d2, $p2) {
+                owner.Ask(d2, p2)
+            })
+        }
+        if subject == SintyAiAnswer() {
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            const p2 = p.Clone()
+            fibers.Start(fn() void capture($owner, $d2, $p2) {
+                owner.Answer(d2, p2)
+            })
+        }
+        if subject == SintyAiStop() {
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($owner, $d2) {
+                owner.Stop(d2)
+            })
+        }
+        if subject == SintyAiStatus() {
+            self.Send().Call(d, self.Status())
+        }
+    }
+
+    fn Connected(self, d Device) void {
+        self.Send().Call(d, self.Status())
+        if !self.OpenConfirm().IsNull() && self.PendingConfirm().IsNull() && !self.Device().IsNull() && self.Device().IdValue() == d.IdValue() {
+            self.Send().Call(d, self.OpenConfirm())
+        }
+        if self.WaitingFor() != d.IdValue() return
+        if !self.PendingConfirm().IsNull() {
+            self.Send().Call(d, self.PendingConfirm())
+        }
+        if !self.PendingReply().IsNull() {
+            self.Send().Call(d, self.PendingReply())
+        }
+        self.SetPendingConfirm(NoPacket())
+        self.SetPendingReply(NoPacket())
+        self.SetWaitingFor("")
+    }
+
+    fn Deliver(self, d Device, p Packet, kind String) void {
+        if d.Reachable() {
+            self.Send().Call(d, p)
+            return
+        }
+        self.SetWaitingFor(d.IdValue())
+        if p.PacketType() == SintyAiConfirm() {
+            self.SetPendingConfirm(NoPacket() if p.GetBool("closed", false) else p.Clone())
+        } else {
+            self.SetPendingReply(p.Clone())
+        }
+        if kind != "" {
+            self.EmitWake(d, kind)
+        }
+    }
+
+    fn Forget(self, d Device) void {
+        if !self.Device().IsNull() && self.Device().IdValue() == d.IdValue() {
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($owner, $d2) {
+                owner.Stop(d2)
+            })
+        }
+    }
+
+    fn ReadTurns(self, id String) jsondoc.Node {
+        if !SintyAiValidConversation(id) return jsondoc.NoNode()
+        const parser = jsondoc.NewParser()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = parser.LoadFromFile(values.JoinPath([self.Store(), id + ".json"])) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                return jsondoc.NoNode()
+            }
+            None: {}
+        }
+        const root = parser.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return jsondoc.NoNode()
+        const turns = root.GetObject().GetMember("turns")
+        if turns.IsNull() || turns.GetNodeType() != jsondoc.NodeType.Array return jsondoc.NoNode()
+        return turns.Clone()
+    }
+
+    fn Conversations(self) Packet {
+        const found = cells.NewList<jsondoc.Object>(fn(value jsondoc.Object) jsondoc.Object { value.Clone() }, fn(left jsondoc.Object, right jsondoc.Object) bool { false })
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.OpenFolder(self.Store()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const dir = got.Clone()
+            var name Option<String> = .None
+            while true {
+                name = dir.ReadName()
+                if !(!name.IsNone()) break
+                if !strings.EndsWith(cells.OrEmpty(name), ".json") continue
+                const id = cells.Substring(cells.OrEmpty(name), 0, cells.Length(cells.OrEmpty(name)) - 5)
+                const turns = self.ReadTurns(id)
+                if turns.IsNull() continue
+                const o = jsondoc.NewObject()
+                o.SetStringMember("id", id)
+                o.SetStringMember("title", SintyAiTitleOf(turns.GetArray()))
+                o.SetIntMember("time", SintyAiLastTime(turns.GetArray()))
+                found.Add(o.Clone())
+            }
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.FileError") {
+                } else {
+                }
+            }
+            None: {}
+        }
+        found.Sort(fn(a jsondoc.Object, b jsondoc.Object) i32 {
+            const ta = a.GetIntMember("time")
+            const tb = b.GetIntMember("time")
+            return -1 if ta > tb else (1 if ta < tb else 0)
+        })
+        const list = jsondoc.NewArray()
+        for o in found.Items() {
+            list.AddObjectElement(o)
+        }
+        const p = NewPacket(SintyAiConversations(), jsondoc.NoObject())
+        p.Body().SetArrayMember("conversations", list)
+        return p
+    }
+
+    fn History(self, id String) Packet {
+        const p = NewPacket(SintyAiHistory(), jsondoc.NoObject()).SetString("conversation", id)
+        const turns = self.ReadTurns(id)
+        p.Body().SetArrayMember("turns", turns.GetArray() if !turns.IsNull() else jsondoc.NewArray())
+        return p
+    }
+
+    fn Status(self) Packet {
+        const p = NewPacket(SintyAiStatus(), jsondoc.NoObject()).SetBool("busy", self.Busy()).SetString("conversation", self.Conversation() if self.Busy() else "")
+        discard p.SetBool("locked", SintyAiLocked())
+        return p
+    }
+
+    fn Reply(self, d Device, id String, text String, error String) void {
+        const p = NewPacket(SintyAiReply(), jsondoc.NoObject()).SetString("conversation", id).SetString("text", text)
+        if error != "" {
+            discard p.SetString("error", error)
+        }
+        self.Deliver(d, p, "reply")
+    }
+
+    fn Agent(self, method String, args appcore.Variant, replyType String) Result<appcore.Variant, values.Fault> {
+        if self.Bus().IsNull() {
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", "no session bus"))
+        }
+        const got = self.Bus().Call(SintyAiAgent(), SintyAiAgentPath(), SintyAiAgentIface(), method, args, replyType, 15000) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn Ask(self, d Device, p Packet) void {
+        var id = cells.Or(p.GetString("conversation", .Some("")), "")
+        var text = cells.Strip(cells.Or(p.GetString("text", .Some("")), ""))
+        const mode = cells.Or(p.GetString("mode", .Some("")), "")
+        const model = cells.Or(p.GetString("model", .Some("")), "")
+        if id != "" && !SintyAiValidConversation(id) {
+            self.Reply(d, id, "", "bad-conversation")
+            return
+        }
+        if !self.Job().IsNull() {
+            self.Reply(d, id, "", "busy")
+            return
+        }
+        if SintyAiLocked() {
+            self.Reply(d, id, "", "locked")
+            return
+        }
+        if text == "" {
+            self.Reply(d, id, "", "empty")
+            return
+        }
+        if id == "" {
+            id = "phone-" + format.I64(values.RealMicros()) + "-" + format.U32(values.RandomUint())
+        }
+        if strings.StartsWith(text, "--") {
+            text = " " + text
+        }
+        var token Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            if mode == "ask" || mode == "autopilot" {
+                const got = self.Agent("SetMode", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(mode)])), "") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            const got = self.Agent("RemoteGrant", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(d.Name())])), "(s)") else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            token = .Some(r.GetChildValue(0).GetString())
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Reply(d, id, "", "agent-unavailable")
+                return
+            }
+            None: {}
+        }
+        var argv = cells.TextsOf([self.Binary(), "ask"])
+        if model != "" {
+            argv.Add("--model")
+            argv.Add(strings.Copy(model))
+        }
+        argv.Add("--conversation")
+        argv.Add(strings.Copy(id))
+        argv.Add(strings.Copy(text))
+        var process = streams.NoSubprocess()
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const launcher = streams.NewSubprocessLauncher(4 | 16)
+            launcher.Setenv("SINTY_AGENT_TOKEN", cells.OrEmpty(token), true)
+            launcher.SetCwd(values.HomeDirectory())
+            const got = launcher.Spawnv(argv) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            process = got.Clone()
+            break
+        }
+        match failure2 {
+            Some(e): {
+                self.Reply(d, id, "", "cannot-start")
+                return
+            }
+            None: {}
+        }
+        self.SetJob(process.Clone())
+        self.SetDevice(d.Clone())
+        self.SetConversation(strings.Copy(id))
+        self.SetLabel(d.Name())
+        self.Send().Call(d, self.Status())
+        var outText Option<String> = .None
+        var errText Option<String> = .None
+        var ok = false
+        var failure3 Option<values.Fault> = .None
+        while true {
+            var output Option<String> = .None
+            var errors Option<String> = .None
+            const got = process.CommunicateUtf8(.None, &output, &errors, streams.NoCancellable()) else fault {
+                failure3 = .Some(fault)
+                break
+            }
+            outText = output
+            errText = errors
+            ok = process.Successful()
+            break
+        }
+        match failure3 {
+            Some(e): {
+                errText = .Some(strings.Copy(e.Message))
+            }
+            None: {}
+        }
+        self.SetJob(streams.NoSubprocess())
+        self.SetDevice(NoDevice())
+        self.SetLabel("")
+        self.Forwarded().Clear()
+        self.SetOpenConfirm(NoPacket())
+        if self.StoppedHere() {
+            self.SetStoppedHere(false)
+            var failure4 Option<values.Fault> = .None
+            while true {
+                const got = self.Agent("Resume", appcore.NoVariant(), "") else fault {
+                    failure4 = .Some(fault)
+                    break
+                }
+                break
+            }
+            self.Reply(d, id, "", "stopped")
+        } else {
+            if ok {
+                self.Reply(d, id, cells.Strip(cells.Or(outText, "")), "")
+            } else {
+                const failure4 = cells.Strip(cells.Or(outText, "") + "\n" + cells.Or(errText, ""))
+                self.Reply(d, id, "", strings.Copy(failure4) if failure4 != "" else "failed")
+            }
+        }
+        self.Send().Call(d, self.Status())
+    }
+
+    fn Answer(self, d Device, p Packet) void {
+        if self.Device().IsNull() || self.Device().IdValue() != d.IdValue() return
+        const id = values.UintOfI64(p.GetInt("id", 0))
+        const choice = cells.Or(p.GetString("choice", .Some("")), "")
+        if id == 0 return
+        var failure Option<values.Fault> = .None
+        while true {
+            if choice == "session" {
+                const got = self.Agent("AllowSession", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantUint32(id)])), "") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            } else {
+                const got = self.Agent("Answer", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantUint32(id), appcore.VariantBoolean(choice == "allow")])), "") else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot answer the agent: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Stop(self, d Device) void {
+        if self.Job().IsNull() || self.Device().IsNull() || self.Device().IdValue() != d.IdValue() return
+        self.SetStoppedHere(true)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Agent("Stop", appcore.NoVariant(), "") else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        self.Job().ForceExit()
+    }
+
+    fn RiskOf(self, id u32) String {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Bus().Call(SintyAiAgent(), SintyAiAgentPath(), SintyAiAgentIface(), "GetStatus", appcore.NoVariant(), "(s)", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            var text Option<String> = .None
+            text = .Some(r.GetChildValue(0).GetString())
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const o = parser.GetRoot().GetObject()
+            if o.GetIntMemberWithDefault("waiting", 0) == i64.From(id) return o.GetStringMemberWithDefault("risk", "irreversible")
+            break
+        }
+        return "irreversible"
+    }
+
+    fn OnConfirm(self, conn appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        if self.Job().IsNull() || self.Device().IsNull() return
+        var id u32 = 0
+        var text Option<String> = .None
+        id = parameters.GetChildValue(0).GetUint32()
+        text = .Some(parameters.GetChildValue(1).GetString())
+        const prefix = self.Label() + ": "
+        if !strings.StartsWith(cells.OrEmpty(text), prefix) return
+        const p = NewPacket(SintyAiConfirm(), jsondoc.NoObject())
+        discard p.SetInt("id", i64.From(id))
+        discard p.SetString("text", cells.Substring(cells.OrEmpty(text), cells.Length(prefix), -1))
+        discard p.SetString("risk", self.RiskOf(id))
+        discard self.Forwarded().Add(id)
+        self.SetOpenConfirm(p.Clone())
+        self.Deliver(self.Device(), p, "confirm")
+    }
+
+    fn OnClosed(self, conn appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        var id u32 = 0
+        id = parameters.GetChildValue(0).GetUint32()
+        if !self.Forwarded().Remove(id) || self.Device().IsNull() return
+        if !self.OpenConfirm().IsNull() && self.OpenConfirm().GetInt("id", 0) == i64.From(id) {
+            self.SetOpenConfirm(NoPacket())
+        }
+        const p = NewPacket(SintyAiConfirm(), jsondoc.NoObject())
+        discard p.SetInt("id", i64.From(id))
+        discard p.SetBool("closed", true)
+        self.Deliver(self.Device(), p, "")
+    }
+
+    fn OnIntent(self, conn appcore.BusLink, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        if self.Job().IsNull() || self.Device().IsNull() return
+        var app Option<String> = .None
+        var intent Option<String> = .None
+        var args Option<String> = .None
+        var result Option<String> = .None
+        app = .Some(parameters.GetChildValue(0).GetString())
+        intent = .Some(parameters.GetChildValue(1).GetString())
+        args = .Some(parameters.GetChildValue(2).GetString())
+        result = .Some(parameters.GetChildValue(3).GetString())
+        const p = NewPacket(SintyAiStep(), jsondoc.NoObject()).SetString("conversation", self.Conversation()).SetString("kind", "intent")
+        discard p.SetString("text", cells.OrEmpty(app) + ": " + cells.OrEmpty(intent))
+        self.Send().Call(self.Device(), p)
+    }
+}
+
+fn NoSintyAi() SintyAi { SintyAi { cell = cells.NullCell<sintyAiData>() } }
+
+fn sintyAiFields() sintyAiData {
+
+    sintyAiData {
+        send = NoSintyAiSend()
+        binary = ""
+        store = ""
+        bus = appcore.NoBusLink()
+        device = NoDevice()
+        conversation = ""
+        label = ""
+        job = streams.NoSubprocess()
+        stoppedHere = false
+        forwarded = cells.UintSet()
+        waitingFor = ""
+        pendingConfirm = NoPacket()
+        openConfirm = NoPacket()
+        pendingReply = NoPacket()
+        wakeEvent = cells.NewSignal<sintyAiWake>()
+    }
+}
+
+fn freshSintyAi() SintyAi {
+
+    SintyAi { cell = cells.NewCell(sintyAiFields()) }
+}
+
+fn NewSintyAi(send SintyAiSend, binary String, store String) SintyAi {
+    const made = freshSintyAi()
+    made.SetSend(send.Clone())
+    made.SetBinary(strings.Copy(binary))
+    made.SetStore(strings.Copy(store))
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = ConnectBus(false) else fault {
+            failure = .Some(fault)
+            break
+        }
+        made.SetBus(got.Clone())
+        const owner = made.Clone()
+        discard WatchSignal(made.Bus(), .Some(SintyAiAgent()), .Some(SintyAiAgentIface()), .Some("ConfirmRequested"), .Some(SintyAiAgentPath()), .None, false, fn(value1 appcore.BusLink, value2 Option<String>, value3 String, value4 String, value5 String, value6 appcore.Variant) void capture($owner) { discard owner.OnConfirm(value1, value2, value3, value4, value5, value6) })
+        const owner2 = made.Clone()
+        discard WatchSignal(made.Bus(), .Some(SintyAiAgent()), .Some(SintyAiAgentIface()), .Some("ConfirmClosed"), .Some(SintyAiAgentPath()), .None, false, fn(value1 appcore.BusLink, value2 Option<String>, value3 String, value4 String, value5 String, value6 appcore.Variant) void capture($owner2) { discard owner2.OnClosed(value1, value2, value3, value4, value5, value6) })
+        const owner3 = made.Clone()
+        discard WatchSignal(made.Bus(), .Some(SintyAiAgent()), .Some(SintyAiAgentIface()), .Some("IntentDone"), .Some(SintyAiAgentPath()), .None, false, fn(value1 appcore.BusLink, value2 Option<String>, value3 String, value4 String, value5 String, value6 appcore.Variant) void capture($owner3) { discard owner3.OnIntent(value1, value2, value3, value4, value5, value6) })
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Warn("nearby: no session bus for Sinty AI: " + e.Message)
+        }
+        None: {}
+    }
+    made
+}
+
+fn SintyAiPlugin() String { "sinty-ai" }
+
+fn SintyAiPrefix() String { "sinty.ai." }
+
+fn SintyAiRoom() String { "sinty.ai.room" }
+
+fn SintyAiPush() String { "sinty.ai.push" }
+
+fn SintyAiConversations() String { "sinty.ai.conversations" }
+
+fn SintyAiHistory() String { "sinty.ai.history" }
+
+fn SintyAiAsk() String { "sinty.ai.ask" }
+
+fn SintyAiStep() String { "sinty.ai.step" }
+
+fn SintyAiConfirm() String { "sinty.ai.confirm" }
+
+fn SintyAiAnswer() String { "sinty.ai.answer" }
+
+fn SintyAiReply() String { "sinty.ai.reply" }
+
+fn SintyAiStop() String { "sinty.ai.stop" }
+
+fn SintyAiStatus() String { "sinty.ai.status" }
+
+@threadlocal
+var sintyAiIncomingKept cells.List<String> = cells.TextsOf([SintyAiConversations(), SintyAiHistory(), SintyAiAsk(), SintyAiAnswer(), SintyAiStop(), SintyAiStatus(), SintyAiPush()])
+
+fn SintyAiIncoming() cells.List<String> { sintyAiIncomingKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var sintyAiOutgoingKept cells.List<String> = cells.TextsOf([SintyAiConversations(), SintyAiHistory(), SintyAiStep(), SintyAiConfirm(), SintyAiReply(), SintyAiStatus(), SintyAiRoom()])
+
+fn SintyAiOutgoing() cells.List<String> { sintyAiOutgoingKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn SintyAiAgent() String { "dev.sinty.Agent" }
+
+fn SintyAiAgentPath() String { "/dev/sinty/Agent" }
+
+fn SintyAiAgentIface() String { "dev.sinty.Agent1" }
+
+fn SintyAiLockscreen() String { "singularity-lockscreen" }
+
+fn SintyAiTitleMax() i32 { 80 }
+
+fn SintyAiHandles(typeValue String) bool {
+    return SintyAiIncoming().Contains(typeValue)
+}
+
+fn SintyAiSupportedBy(incoming cells.List<String>) bool {
+    return incoming.Contains(SintyAiAsk())
+}
+
+fn SintyAiValidConversation(id String) bool {
+    if cells.Length(id) == 0 || cells.Length(id) > 64 return false
+    for i in range(0, cells.Length(id), 1) {
+        const ch = cells.ByteAt(id, i)
+        if !cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(ch))) && ch != 45 && ch != 95 return false
+    }
+    return true
+}
+
+fn SintyAiTitleOf(turns jsondoc.Array) String {
+    if turns.GetLength() == 0 return ""
+    const first = turns.GetElement(0)
+    if first.GetNodeType() != jsondoc.NodeType.Object return ""
+    var text = cells.Strip(first.GetObject().GetStringMemberWithDefault("user", ""))
+    text = values.Replaced(text, "\n", " ")
+    if cells.CharCount(text) > SintyAiTitleMax() {
+        text = cells.Substring(text, 0, cells.CharOffset(text, SintyAiTitleMax())) + "…"
+    }
+    return text
+}
+
+fn SintyAiLastTime(turns jsondoc.Array) i64 {
+    if turns.GetLength() == 0 return 0
+    const last = turns.GetElement(values.SubU32(turns.GetLength(), 1))
+    if last.GetNodeType() != jsondoc.NodeType.Object return 0
+    return last.GetObject().GetIntMemberWithDefault("time", 0)
+}
+
+fn SintyAiLocked() bool {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = values.OpenFolder("/proc") else fault {
+            failure = .Some(fault)
+            break
+        }
+        const proc = got.Clone()
+        var name Option<String> = .None
+        while true {
+            name = proc.ReadName()
+            if !(!name.IsNone()) break
+            if !cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(cells.OrEmpty(name), 0)))) continue
+            var cmdline Option<String> = .None
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got2 = values.ReadFile("/proc/" + cells.OrEmpty(name) + "/cmdline") else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                cmdline = .Some(got2.Text())
+                break
+            }
+            match failure2 {
+                Some(raised): {
+                    if raised.Matches("GLib.FileError") {
+                        const e = raised.Clone()
+                        continue
+                    } else {
+                        failure = .Some(raised.Clone())
+                        break
+                    }
+                }
+                None: {}
+            }
+            if values.BaseName(cells.OrEmpty(cmdline)) == SintyAiLockscreen() {
+                const got2 = platform.QueryInfo(platform.FileForPath("/proc/" + cells.OrEmpty(name)), true) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const info = got2.Clone()
+                if info.GetAttributeUint32("unix::uid") == UserNumber() return true
+            }
+        }
+        if !failure.IsNone() break
+        break
+    }
+    return false
+}

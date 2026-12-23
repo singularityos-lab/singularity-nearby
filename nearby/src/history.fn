@@ -1,0 +1,372 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.jsondoc
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+struct receivedFileData {
+    path String
+    deviceId String
+    deviceName String
+    time i64
+    size i64
+}
+
+struct ReceivedFile implements cells.Handle<ReceivedFile> {
+    cell cells.Cell<receivedFileData>
+
+    fn Clone(self) ReceivedFile { ReceivedFile { cell = self.cell.Clone() } }
+
+    fn Same(self, other ReceivedFile) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data receivedFileData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data receivedFileData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data receivedFileData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data receivedFileData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn DeviceName(self) String { cells.Read(self.cell, fn(data receivedFileData) String { strings.Copy(data.deviceName) }) }
+
+    fn SetDeviceName(self, value String) void { self.cell.Edit(fn(&data receivedFileData) void capture(value) { data.deviceName = strings.Copy(value) }) }
+
+    fn Time(self) i64 { cells.Read(self.cell, fn(data receivedFileData) i64 { data.time }) }
+
+    fn SetTime(self, value i64) void { self.cell.Edit(fn(&data receivedFileData) void capture(value) { data.time = value }) }
+
+    fn Size(self) i64 { cells.Read(self.cell, fn(data receivedFileData) i64 { data.size }) }
+
+    fn SetSize(self, value i64) void { self.cell.Edit(fn(&data receivedFileData) void capture(value) { data.size = value }) }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("path", self.Path())
+        d.Set("name", values.BaseName(self.Path()))
+        d.Set("device-id", self.DeviceId())
+        d.Set("device-name", self.DeviceName())
+        d.Set("time", self.Time())
+        d.Set("size", self.Size())
+        d.Set("exists", values.IsRegularFile(self.Path()))
+        return d
+    }
+}
+
+fn NoReceivedFile() ReceivedFile { ReceivedFile { cell = cells.NullCell<receivedFileData>() } }
+
+fn receivedFileFields() receivedFileData {
+
+    receivedFileData {
+        path = ""
+        deviceId = ""
+        deviceName = ""
+        time = 0
+        size = 0
+    }
+}
+
+fn freshReceivedFile() ReceivedFile {
+
+    ReceivedFile { cell = cells.NewCell(receivedFileFields()) }
+}
+
+fn NewReceivedFile() ReceivedFile {
+    const made = freshReceivedFile()
+    made
+}
+
+struct receivedHistoryData {
+    file String
+    entries cells.List<ReceivedFile>
+    changedEvent cells.Signal<bool>
+}
+
+struct ReceivedHistory implements cells.Handle<ReceivedHistory> {
+    cell cells.Cell<receivedHistoryData>
+
+    fn Clone(self) ReceivedHistory { ReceivedHistory { cell = self.cell.Clone() } }
+
+    fn Same(self, other ReceivedHistory) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn File(self) String { cells.Read(self.cell, fn(data receivedHistoryData) String { strings.Copy(data.file) }) }
+
+    fn SetFile(self, value String) void { self.cell.Edit(fn(&data receivedHistoryData) void capture(value) { data.file = strings.Copy(value) }) }
+
+    fn Entries(self) cells.List<ReceivedFile> { cells.Read(self.cell, fn(data receivedHistoryData) cells.List<ReceivedFile> { data.entries.Clone() }) }
+
+    fn SetEntries(self, value cells.List<ReceivedFile>) void { self.cell.Edit(fn(&data receivedHistoryData) void capture(value) { data.entries = value.Clone() }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data receivedHistoryData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data receivedHistoryData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data receivedHistoryData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data receivedHistoryData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Load(self) void {
+        self.Entries().Clear()
+        if !values.FileExists(self.File()) return
+        var data Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.File()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            data = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(data)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Array return
+            const owner = self.Clone()
+            root.GetArray().ForeachElement(fn(a jsondoc.Array, i u32, node jsondoc.Node) void capture($owner) {
+                if node.GetNodeType() != jsondoc.NodeType.Object return
+                const o = node.GetObject()
+                const e = NewReceivedFile()
+                e.SetPath(o.GetStringMemberWithDefault("path", ""))
+                e.SetDeviceId(o.GetStringMemberWithDefault("device-id", ""))
+                e.SetDeviceName(o.GetStringMemberWithDefault("device-name", ""))
+                e.SetTime(o.GetIntMemberWithDefault("time", 0))
+                e.SetSize(o.GetIntMemberWithDefault("size", 0))
+                if e.Path() != "" && owner.Entries().Size() < ReceivedHistoryLimit() {
+                    owner.Entries().Add(e.Clone())
+                }
+            })
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: cannot read " + self.File() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Save(self) void {
+        const builder = jsondoc.NewBuilder()
+        builder.BeginArray()
+        for e in self.Entries().Items() {
+            builder.BeginObject()
+            builder.SetMemberName("path")
+            builder.AddStringValue(e.Path())
+            builder.SetMemberName("device-id")
+            builder.AddStringValue(e.DeviceId())
+            builder.SetMemberName("device-name")
+            builder.AddStringValue(e.DeviceName())
+            builder.SetMemberName("time")
+            builder.AddIntValue(e.Time())
+            builder.SetMemberName("size")
+            builder.AddIntValue(e.Size())
+            builder.EndObject()
+        }
+        builder.EndArray()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(builder.GetRoot())
+        var failure Option<values.Fault> = .None
+        while true {
+            discard values.MakeDirectories(values.DirectoryName(self.File()))
+            const got = values.WriteFile(self.File(), values.OctetsOfText(gen.ToData())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e2): {
+                values.Warn("nearby: cannot write " + self.File() + ": " + e2.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Add(self, path String, deviceId String, deviceName String) void {
+        const e = NewReceivedFile()
+        e.SetPath(strings.Copy(path))
+        e.SetDeviceId(strings.Copy(deviceId))
+        e.SetDeviceName(strings.Copy(deviceName))
+        e.SetTime(values.RealMicros() / 1000000)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.QueryInfo(platform.FileForPath(path), true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            e.SetSize(got.GetSize())
+            break
+        }
+        self.Entries().Insert(0, e.Clone())
+        while self.Entries().Size() > ReceivedHistoryLimit() {
+            discard self.Entries().RemoveAt(self.Entries().Size() - 1)
+        }
+        self.Save()
+        self.EmitChanged()
+    }
+
+    fn Forget(self, path String) void {
+        var removed = false
+        for e in self.Entries().Copy().Items() {
+            if e.Path() == path {
+                discard self.Entries().Remove(e)
+                removed = true
+            }
+        }
+        if !removed return
+        self.Save()
+        self.EmitChanged()
+    }
+
+    fn Clear(self) void {
+        if self.Entries().Size() == 0 return
+        self.Entries().Clear()
+        self.Save()
+        self.EmitChanged()
+    }
+}
+
+fn NoReceivedHistory() ReceivedHistory { ReceivedHistory { cell = cells.NullCell<receivedHistoryData>() } }
+
+fn receivedHistoryFields() receivedHistoryData {
+
+    receivedHistoryData {
+        file = ""
+        entries = cells.Handles<ReceivedFile>()
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshReceivedHistory() ReceivedHistory {
+
+    ReceivedHistory { cell = cells.NewCell(receivedHistoryFields()) }
+}
+
+fn NewReceivedHistory(file String) ReceivedHistory {
+    const made = freshReceivedHistory()
+    made.SetFile(strings.Copy(file))
+    made
+}
+
+fn ReceivedHistoryLimit() i32 { 200 }
+
+fn ReceivedHistoryDefaultFile() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity", "nearby", "received.json"])
+}
+
+struct transferInfoData {
+    id String
+    deviceId String
+    batch String
+    name String
+    incoming bool
+    done i64
+    total i64
+    stateValue String
+    detail String
+}
+
+struct TransferInfo implements cells.Handle<TransferInfo> {
+    cell cells.Cell<transferInfoData>
+
+    fn Clone(self) TransferInfo { TransferInfo { cell = self.cell.Clone() } }
+
+    fn Same(self, other TransferInfo) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn DeviceId(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.deviceId) }) }
+
+    fn SetDeviceId(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.deviceId = strings.Copy(value) }) }
+
+    fn Batch(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.batch) }) }
+
+    fn SetBatch(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.batch = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Incoming(self) bool { cells.Read(self.cell, fn(data transferInfoData) bool { data.incoming }) }
+
+    fn SetIncoming(self, value bool) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.incoming = value }) }
+
+    fn Done(self) i64 { cells.Read(self.cell, fn(data transferInfoData) i64 { data.done }) }
+
+    fn SetDone(self, value i64) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.done = value }) }
+
+    fn Total(self) i64 { cells.Read(self.cell, fn(data transferInfoData) i64 { data.total }) }
+
+    fn SetTotal(self, value i64) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.total = value }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn Detail(self) String { cells.Read(self.cell, fn(data transferInfoData) String { strings.Copy(data.detail) }) }
+
+    fn SetDetail(self, value String) void { self.cell.Edit(fn(&data transferInfoData) void capture(value) { data.detail = strings.Copy(value) }) }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("id", self.IdValue())
+        d.Set("device-id", self.DeviceId())
+        d.Set("batch", self.Batch())
+        d.Set("name", self.Name())
+        d.Set("incoming", self.Incoming())
+        d.Set("done", self.Done())
+        d.Set("total", self.Total())
+        d.Set("state", self.State())
+        d.Set("detail", self.Detail())
+        return d
+    }
+}
+
+fn NoTransferInfo() TransferInfo { TransferInfo { cell = cells.NullCell<transferInfoData>() } }
+
+fn transferInfoFields() transferInfoData {
+
+    transferInfoData {
+        id = ""
+        deviceId = ""
+        batch = ""
+        name = ""
+        incoming = false
+        done = 0
+        total = 0
+        stateValue = "running"
+        detail = ""
+    }
+}
+
+fn freshTransferInfo() TransferInfo {
+
+    TransferInfo { cell = cells.NewCell(transferInfoFields()) }
+}
+
+fn NewTransferInfo(id String) TransferInfo {
+    const made = freshTransferInfo()
+    made.SetIdValue(strings.Copy(id))
+    made
+}

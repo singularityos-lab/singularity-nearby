@@ -1,0 +1,320 @@
+package main
+
+import sinty.cells
+import sinty.values
+import sit
+import std.text as strings
+import texts
+
+extern c fn datagramOpen(&descriptor i32) i32 as nearby_datagram_open
+extern c fn datagramBind(descriptor i32, address *const u8, port u16, reuse i32) i32 as nearby_datagram_bind
+extern c fn datagramOption(descriptor i32, level i32, option i32, value i32) i32 as nearby_datagram_option
+extern c fn datagramBroadcast(descriptor i32, on i32) i32 as nearby_datagram_broadcast
+extern c fn datagramMulticast(descriptor i32, loopback i32, ttl i32) i32 as nearby_datagram_multicast
+extern c fn datagramJoin(descriptor i32, group *const u8, name *const u8) i32 as nearby_datagram_join
+extern c fn datagramSend(descriptor i32, address *const u8, port u16, data *const u8, size u64) i32 as nearby_datagram_send
+extern c fn datagramReceive(descriptor i32, data *u8, room u64, &sender *u8) i64 as nearby_datagram_receive
+extern c fn socketPair(&first i32, &second i32) i32 as nearby_socket_pair
+extern c fn socketRead(descriptor i32, data *u8, room u64) i64 as nearby_socket_read
+extern c fn socketWrite(descriptor i32, data *const u8, size u64) i64 as nearby_socket_write
+extern c fn socketClose(descriptor i32) void as nearby_socket_close
+extern c fn errorText(code i32) *u8 as nearby_error_text
+extern c fn addressText(address *const u8) *u8 as nearby_address_text
+extern c fn addressBytes(address *const u8, out *u8) i32 as nearby_address_bytes
+extern c fn interfaceList() *u8 as nearby_netif_list
+
+fn readable() u32 { 1 }
+
+fn writable() u32 { 4 }
+
+/// The address of a computer; the missing one is empty.
+struct InetAddress {
+    text String
+
+    fn Clone(self) InetAddress { InetAddress { text = strings.Copy(self.text) } }
+
+    fn IsNull(self) bool { self.text == "" }
+
+    fn ToText(self) String { strings.Copy(self.text) }
+
+    fn IsV6(self) bool { strings.Contains(self.text, ":") }
+
+    fn Equal(self, other InetAddress) bool { self.text == other.text }
+
+    /// Returns the address for a link: an IPv6 one goes between square brackets.
+    fn HostText(self) String {
+        if self.IsV6() { return "[" + self.text + "]" }
+        strings.Copy(self.text)
+    }
+
+    /// Returns the bytes of the address, 4 or 16.
+    fn ToBytes(self) values.Octets {
+        const data = values.NewOctets(16)
+        const address = texts.NewCText(self.text)
+        var size = 0
+        // SAFETY: the room is enough for the longest address and the text lives until the call returns.
+        unsafe { size = addressBytes(address.Pointer(), pointerCast<*u8>(data.Data())) }
+        data.Resize(size)
+        data
+    }
+}
+
+fn NoInetAddress() InetAddress { InetAddress { text = "" } }
+
+/// Returns the address that stands for every one of this computer.
+fn AnyAddress() InetAddress { InetAddress { text = "0.0.0.0" } }
+
+/// Reads an address; a text that is not one gives the missing address.
+fn AddressFromText(value String) InetAddress {
+    const address = texts.NewCText(value)
+    // SAFETY: the text lives until the call returns and the answer is freed once.
+    unsafe { return InetAddress { text = texts.TextFromMalloc(addressText(address.Pointer())) } }
+}
+
+/// Lists the network interfaces in use as name, address and broadcast address between tabs.
+fn NetifList() cells.List<String> {
+    const found = cells.Texts()
+    // SAFETY: the answer is freed once.
+    unsafe {
+        for line in cells.Split(texts.TextFromMalloc(interfaceList()), "\n", 0).Items() {
+            if line != "" { found.Add(line) }
+        }
+    }
+    found
+}
+
+fn networkFault(code i32, what String) values.Fault {
+    // SAFETY: the answer is freed once.
+    unsafe { return values.NewFault("GLib.IOError.FAILED", what + ": " + texts.TextFromMalloc(errorText(code))) }
+}
+
+fn checked(code i32, what String) Result<bool, values.Fault> {
+    if code != 0 { return .Err(networkFault(code, what)) }
+    .Ok(true)
+}
+
+/// A datagram and who sent it.
+struct Datagram {
+    Data values.Octets
+    Sender InetAddress
+}
+
+struct socketState {
+    descriptor i32
+    source u32
+    room u32
+}
+
+/// A socket of the network, or one end of a pair on this computer. Clones are the same socket.
+struct NetSocket implements cells.Handle<NetSocket> {
+    cell cells.Cell<socketState>
+
+    fn Clone(self) NetSocket { NetSocket { cell = self.cell.Clone() } }
+
+    fn Same(self, other NetSocket) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn descriptor(self) i32 { cells.Read(self.cell, fn(data socketState) i32 { data.descriptor }) }
+
+    fn SetBroadcast(self, on bool) void { discard datagramBroadcast(self.descriptor(), 1 if on else 0) }
+
+    fn SetOption(self, level i32, option i32, value i32) Result<bool, values.Fault> {
+        checked(datagramOption(self.descriptor(), level, option, value), "Error setting socket option")
+    }
+
+    /// Tells whether this computer gets its own multicasts and how many routers they may cross.
+    fn SetMulticast(self, loopback bool, ttl i32) void { discard datagramMulticast(self.descriptor(), 1 if loopback else 0, ttl) }
+
+    /// Takes an address and port of this computer; an empty address is every one.
+    fn Bind(self, address String, port u16, reuse bool) Result<bool, values.Fault> {
+        const place = texts.NewCText(address)
+        var code = 0
+        // SAFETY: the text lives until the call returns.
+        unsafe { code = datagramBind(self.descriptor(), place.Pointer(), port, 1 if reuse else 0) }
+        checked(code, "Error binding to address")
+    }
+
+    /// Joins a multicast group on an interface; an empty name lets the system choose.
+    fn Join(self, group String, name String) Result<bool, values.Fault> {
+        const place = texts.NewCText(group)
+        const card = texts.NewCText(name)
+        var code = 0
+        // SAFETY: both texts live until the call returns.
+        unsafe { code = datagramJoin(self.descriptor(), place.Pointer(), card.Pointer()) }
+        checked(code, "Error joining multicast group")
+    }
+
+    fn SendTo(self, address String, port u16, data values.Octets) Result<bool, values.Fault> {
+        const place = texts.NewCText(address)
+        var code = 0
+        // SAFETY: the text and the bytes live until the call returns.
+        unsafe {
+            code = datagramSend(self.descriptor(), place.Pointer(), port, pointerCast<*const u8>(data.Data()), values.UlongOfI32(data.Size()))
+        }
+        checked(code, "Error sending message")
+    }
+
+    /// Returns the datagram that waits, or nothing when none can be read.
+    fn Receive(self, room i32) Option<Datagram> {
+        const data = values.NewOctets(room)
+        var sender = ""
+        var count i64 = 0 - 1
+        // SAFETY: the room is that of the buffer and the name of the sender is freed once.
+        unsafe {
+            var name = null<*u8>()
+            count = datagramReceive(self.descriptor(), pointerCast<*u8>(data.Data()), values.UlongOfI32(room), &name)
+            if count >= 0 { sender = texts.TextFromMalloc(name) }
+        }
+        if count < 0 { return .None }
+        data.Resize(values.IntOfI64(count))
+        .Some(Datagram { Data = data Sender = InetAddress { text = sender } })
+    }
+
+    /// Runs the function each time a datagram arrives, until the socket is closed.
+    fn OnReadable(self, $run fn() void) void {
+        const source = sit.AddFd(sit.PriorityDefault(), self.descriptor(), readable(), fn(events u32) bool capture($run) {
+            run()
+            true
+        })
+        self.cell.Edit(fn(&data socketState) void capture(source) { data.source = source })
+    }
+
+    /// Runs the function once when the socket can take more bytes.
+    fn OnceWritable(self, $run fn() void) void {
+        const waiting = cells.Read(self.cell, fn(data socketState) u32 { data.room })
+        if waiting != 0 return
+        const mine = self.Clone()
+        const source = sit.AddFd(sit.PriorityDefault(), self.descriptor(), writable(), fn(events u32) bool capture($mine, $run) {
+            mine.cell.Edit(fn(&data socketState) void { data.room = 0 })
+            run()
+            false
+        })
+        self.cell.Edit(fn(&data socketState) void capture(source) { data.room = source })
+    }
+
+    fn forgetRoom(self) void {
+        const waiting = cells.Read(self.cell, fn(data socketState) u32 { data.room })
+        if waiting != 0 { discard sit.RemoveSource(waiting) }
+        self.cell.Edit(fn(&data socketState) void { data.room = 0 })
+    }
+
+    /// Reads what is there: nothing yet gives .None and the end or an error gives no bytes.
+    fn Read(self, room i32) Option<values.Octets> {
+        const data = values.NewOctets(room)
+        var count i64 = 0
+        // SAFETY: the room is that of the buffer.
+        unsafe { count = socketRead(self.descriptor(), pointerCast<*u8>(data.Data()), values.UlongOfI32(room)) }
+        if count == -1 { return .None }
+        data.Resize(values.IntOfI64(count) if count > 0 else 0)
+        .Some(data)
+    }
+
+    /// Writes what fits now: the size written, -1 when there is no room and -2 on an error.
+    fn Write(self, data values.Octets) i32 {
+        // SAFETY: the bytes live until the call returns.
+        unsafe {
+            return values.IntOfI64(socketWrite(self.descriptor(), pointerCast<*const u8>(data.Data()), values.UlongOfI32(data.Size())))
+        }
+    }
+
+    /// Stops the reading and frees the socket.
+    fn Close(self) void {
+        if self.IsNull() return
+        const source = cells.Read(self.cell, fn(data socketState) u32 { data.source })
+        if source != 0 { discard sit.RemoveSource(source) }
+        self.forgetRoom()
+        socketClose(self.descriptor())
+        self.cell.Edit(fn(&data socketState) void {
+            data.descriptor = -1
+            data.source = 0
+        })
+    }
+}
+
+fn NoNetSocket() NetSocket { NetSocket { cell = cells.NullCell<socketState>() } }
+
+fn NewDatagramSocket() Result<NetSocket, values.Fault> {
+    var descriptor = -1
+    const code = datagramOpen(&descriptor)
+    if code != 0 { return .Err(networkFault(code, "Unable to create socket")) }
+    .Ok(NetSocket { cell = cells.NewCell(socketState { descriptor = descriptor source = 0 room = 0 }) })
+}
+
+/// How far a datagram goes: a broadcast has no limit of routers, a multicast may come back to this computer.
+struct Reach {
+    Ttl i32
+    Loopback bool
+}
+
+/// Sends one datagram from an address of this computer through a socket of its own.
+fn SendOnce(from String, fromPort u16, reach Reach, address String, port u16, data values.Octets) Result<bool, values.Fault> {
+    const socket = NewDatagramSocket() else fault { return .Err(fault) }
+    const sent = sendThrough(socket, from, fromPort, reach, address, port, data)
+    socket.Close()
+    sent
+}
+
+fn sendThrough(socket NetSocket, from String, fromPort u16, reach Reach, address String, port u16, data values.Octets) Result<bool, values.Fault> {
+    if reach.Ttl == 0 { socket.SetBroadcast(true) } else { socket.SetMulticast(reach.Loopback, reach.Ttl) }
+    if fromPort != 0 {
+        const shared = socket.SetOption(1, 15, 1) else fault { return .Err(fault) }
+        discard shared
+    }
+    const bound = socket.Bind(from, fromPort, fromPort != 0) else fault { return .Err(fault) }
+    discard bound
+    socket.SendTo(address, port, data)
+}
+
+/// Opens a socket that listens to a multicast group on every interface.
+fn ListenToGroup(group String, port u16, ttl i32) Result<NetSocket, values.Fault> {
+    const socket = NewDatagramSocket() else fault { return .Err(fault) }
+    const joined = joinEverywhere(socket, group, port, ttl) else fault {
+        socket.Close()
+        return .Err(fault)
+    }
+    discard joined
+    .Ok(socket)
+}
+
+fn joinEverywhere(socket NetSocket, group String, port u16, ttl i32) Result<bool, values.Fault> {
+    const shared = socket.SetOption(1, 15, 1) else fault { return .Err(fault) }
+    discard shared
+    const bound = socket.Bind("", port, true) else fault { return .Err(fault) }
+    discard bound
+    socket.SetMulticast(true, ttl)
+    var joined = false
+    for entry in NetifList().Items() {
+        const name = cells.Split(entry, "\t", 0).At(0)
+        match socket.Join(group, name) {
+            Ok(done): { joined = joined || done }
+            Err(fault): { values.Debug("nearby: join on " + name + ": " + fault.Message) }
+        }
+    }
+    if joined { return .Ok(true) }
+    socket.Join(group, "")
+}
+
+/// One end of a pair of connected sockets and the descriptor of the other.
+struct SocketPair {
+    End NetSocket
+    Other i32
+}
+
+fn NewSocketPair() Option<SocketPair> {
+    var first = -1
+    var second = -1
+    if socketPair(&first, &second) != 0 { return .None }
+    .Some(SocketPair { End = NetSocket { cell = cells.NewCell(socketState { descriptor = first source = 0 room = 0 }) } Other = second })
+}
+
+/// Finds broken connections sooner than the system does.
+fn SetKeepalive(descriptor i32) void {
+    discard datagramOption(descriptor, 1, 9, 1)
+    discard datagramOption(descriptor, 6, 4, 30)
+    discard datagramOption(descriptor, 6, 5, 10)
+    discard datagramOption(descriptor, 6, 6, 3)
+    discard datagramOption(descriptor, 6, 18, 40000)
+}

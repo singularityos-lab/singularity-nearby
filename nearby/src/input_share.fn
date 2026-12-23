@@ -1,0 +1,826 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct inputSharePushed {
+    output String
+    side String
+    position f64
+    length f64
+}
+
+struct inputSharePressing {
+    id String
+    output String
+    side String
+    position f64
+    progress f64
+}
+
+struct inputShareFailed {
+    d Device
+    message String
+}
+
+struct inputShareWindowDragged {
+    id String
+    stateValue String
+    appId String
+    pid i32
+    output String
+    side String
+    fraction f64
+}
+
+struct inputDevicesData {
+    run fn() cells.List<Device>
+}
+
+struct InputDevices implements cells.Handle<InputDevices> {
+    cell cells.Cell<inputDevicesData>
+
+    fn Clone(self) InputDevices { InputDevices { cell = self.cell.Clone() } }
+
+    fn Same(self, other InputDevices) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) cells.List<Device> { cells.Read(self.cell, fn(data inputDevicesData) cells.List<Device> { runInputDevices(data.run) }) }
+}
+
+fn NoInputDevices() InputDevices { InputDevices { cell = cells.NullCell<inputDevicesData>() } }
+
+fn NewInputDevices($run fn() cells.List<Device>) InputDevices { InputDevices { cell = cells.NewCell<inputDevicesData>(inputDevicesData { run = run }) } }
+
+fn runInputDevices(call fn() cells.List<Device>) cells.List<Device> { call() }
+
+struct inputPlaceData {
+    output String
+    side String
+    start i32
+    end i32
+    port i32
+    stateValue String
+    address String
+}
+
+struct InputPlace implements cells.Handle<InputPlace> {
+    cell cells.Cell<inputPlaceData>
+
+    fn Clone(self) InputPlace { InputPlace { cell = self.cell.Clone() } }
+
+    fn Same(self, other InputPlace) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Output(self) String { cells.Read(self.cell, fn(data inputPlaceData) String { strings.Copy(data.output) }) }
+
+    fn SetOutput(self, value String) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.output = strings.Copy(value) }) }
+
+    fn Side(self) String { cells.Read(self.cell, fn(data inputPlaceData) String { strings.Copy(data.side) }) }
+
+    fn SetSide(self, value String) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.side = strings.Copy(value) }) }
+
+    fn Start(self) i32 { cells.Read(self.cell, fn(data inputPlaceData) i32 { data.start }) }
+
+    fn SetStart(self, value i32) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.start = value }) }
+
+    fn End(self) i32 { cells.Read(self.cell, fn(data inputPlaceData) i32 { data.end }) }
+
+    fn SetEnd(self, value i32) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.end = value }) }
+
+    fn Port(self) i32 { cells.Read(self.cell, fn(data inputPlaceData) i32 { data.port }) }
+
+    fn SetPort(self, value i32) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.port = value }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data inputPlaceData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn Address(self) String { cells.Read(self.cell, fn(data inputPlaceData) String { strings.Copy(data.address) }) }
+
+    fn SetAddress(self, value String) void { self.cell.Edit(fn(&data inputPlaceData) void capture(value) { data.address = strings.Copy(value) }) }
+}
+
+fn NoInputPlace() InputPlace { InputPlace { cell = cells.NullCell<inputPlaceData>() } }
+
+fn inputPlaceFields() inputPlaceData {
+
+    inputPlaceData {
+        output = ""
+        side = "right"
+        start = 0
+        end = 0
+        port = SintyScreenPort()
+        stateValue = "waiting"
+        address = ""
+    }
+}
+
+fn freshInputPlace() InputPlace {
+
+    InputPlace { cell = cells.NewCell(inputPlaceFields()) }
+}
+
+fn NewInputPlace() InputPlace {
+    const made = freshInputPlace()
+    made
+}
+
+struct inputShareData {
+    screen SintyScreen
+    devices InputDevices
+    ownName ScreenName
+    binary String
+    stateValue String
+    store String
+    places cells.Map<String, InputPlace>
+    helper streams.Subprocess
+    commands streams.OutputStream
+    probing bool
+    restartId u32
+    stopping bool
+    changedEvent cells.Signal<String>
+    pushedEvent cells.Signal<inputSharePushed>
+    pressingEvent cells.Signal<inputSharePressing>
+    failedEvent cells.Signal<inputShareFailed>
+    windowDraggedEvent cells.Signal<inputShareWindowDragged>
+    noticeEvent cells.Signal<String>
+}
+
+struct InputShare implements cells.Handle<InputShare> {
+    cell cells.Cell<inputShareData>
+
+    fn Clone(self) InputShare { InputShare { cell = self.cell.Clone() } }
+
+    fn Same(self, other InputShare) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Screen(self) SintyScreen { cells.Read(self.cell, fn(data inputShareData) SintyScreen { data.screen.Clone() }) }
+
+    fn SetScreen(self, value SintyScreen) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.screen = value.Clone() }) }
+
+    fn Devices(self) InputDevices { cells.Read(self.cell, fn(data inputShareData) InputDevices { data.devices.Clone() }) }
+
+    fn SetDevices(self, value InputDevices) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.devices = value.Clone() }) }
+
+    fn OwnName(self) ScreenName { cells.Read(self.cell, fn(data inputShareData) ScreenName { data.ownName.Clone() }) }
+
+    fn SetOwnName(self, value ScreenName) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.ownName = value.Clone() }) }
+
+    fn Binary(self) String { cells.Read(self.cell, fn(data inputShareData) String { strings.Copy(data.binary) }) }
+
+    fn SetBinary(self, value String) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.binary = strings.Copy(value) }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data inputShareData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn Store(self) String { cells.Read(self.cell, fn(data inputShareData) String { strings.Copy(data.store) }) }
+
+    fn SetStore(self, value String) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.store = strings.Copy(value) }) }
+
+    fn Places(self) cells.Map<String, InputPlace> { cells.Read(self.cell, fn(data inputShareData) cells.Map<String, InputPlace> { data.places.Clone() }) }
+
+    fn SetPlaces(self, value cells.Map<String, InputPlace>) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.places = value.Clone() }) }
+
+    fn Helper(self) streams.Subprocess { cells.Read(self.cell, fn(data inputShareData) streams.Subprocess { data.helper.Clone() }) }
+
+    fn SetHelper(self, value streams.Subprocess) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.helper = value.Clone() }) }
+
+    fn Commands(self) streams.OutputStream { cells.Read(self.cell, fn(data inputShareData) streams.OutputStream { data.commands.Clone() }) }
+
+    fn SetCommands(self, value streams.OutputStream) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.commands = value.Clone() }) }
+
+    fn Probing(self) bool { cells.Read(self.cell, fn(data inputShareData) bool { data.probing }) }
+
+    fn SetProbing(self, value bool) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.probing = value }) }
+
+    fn RestartId(self) u32 { cells.Read(self.cell, fn(data inputShareData) u32 { data.restartId }) }
+
+    fn SetRestartId(self, value u32) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.restartId = value }) }
+
+    fn Stopping(self) bool { cells.Read(self.cell, fn(data inputShareData) bool { data.stopping }) }
+
+    fn SetStopping(self, value bool) void { self.cell.Edit(fn(&data inputShareData) void capture(value) { data.stopping = value }) }
+
+    fn OnChanged(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.changedEvent.Clone() }).Connect($handler) }
+
+    fn EmitChanged(self, id String) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.changedEvent.Clone() }).Emit(id) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPushed(self, $handler fn(String, String, f64, f64) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePushed> { data.pushedEvent.Clone() }).Connect(fn(value inputSharePushed) void capture($handler) { handler(value.output, value.side, value.position, value.length) }) }
+
+    fn EmitPushed(self, output String, side String, position f64, length f64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePushed> { data.pushedEvent.Clone() }).Emit(inputSharePushed { output = strings.Copy(output) side = strings.Copy(side) position = position length = length }) }
+
+    fn ForgetPushed(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePushed> { data.pushedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPressing(self, $handler fn(String, String, String, f64, f64) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePressing> { data.pressingEvent.Clone() }).Connect(fn(value inputSharePressing) void capture($handler) { handler(value.id, value.output, value.side, value.position, value.progress) }) }
+
+    fn EmitPressing(self, id String, output String, side String, position f64, progress f64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePressing> { data.pressingEvent.Clone() }).Emit(inputSharePressing { id = strings.Copy(id) output = strings.Copy(output) side = strings.Copy(side) position = position progress = progress }) }
+
+    fn ForgetPressing(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePressing> { data.pressingEvent.Clone() }).Disconnect(id) }
+
+    fn OnFailed(self, $handler fn(Device, String) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareFailed> { data.failedEvent.Clone() }).Connect(fn(value inputShareFailed) void capture($handler) { handler(value.d, value.message) }) }
+
+    fn EmitFailed(self, d Device, message String) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareFailed> { data.failedEvent.Clone() }).Emit(inputShareFailed { d = d.Clone() message = strings.Copy(message) }) }
+
+    fn ForgetFailed(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareFailed> { data.failedEvent.Clone() }).Disconnect(id) }
+
+    fn OnWindowDragged(self, $handler fn(String, String, String, i32, String, String, f64) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareWindowDragged> { data.windowDraggedEvent.Clone() }).Connect(fn(value inputShareWindowDragged) void capture($handler) { handler(value.id, value.stateValue, value.appId, value.pid, value.output, value.side, value.fraction) }) }
+
+    fn EmitWindowDragged(self, id String, stateValue String, appId String, pid i32, output String, side String, fraction f64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareWindowDragged> { data.windowDraggedEvent.Clone() }).Emit(inputShareWindowDragged { id = strings.Copy(id) stateValue = strings.Copy(stateValue) appId = strings.Copy(appId) pid = pid output = strings.Copy(output) side = strings.Copy(side) fraction = fraction }) }
+
+    fn ForgetWindowDragged(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareWindowDragged> { data.windowDraggedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePushed> { data.pushedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputSharePressing> { data.pressingEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareFailed> { data.failedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<inputShareWindowDragged> { data.windowDraggedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data inputShareData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Available(self) bool {
+        return values.IsExecutable(self.Binary()) && !values.EnvironmentText("WAYLAND_DISPLAY").IsNone()
+    }
+
+    fn CanPlace(self, d Device) bool {
+        return self.Available() && self.Screen().IsCorePeer(d) && !self.Screen().AddressOf(d).IsNull()
+    }
+
+    fn PlaceOf(self, d Device) InputPlace {
+        return values.ValueOr<InputPlace>(self.Places().Get(d.IdValue()), NoInputPlace())
+    }
+
+    fn DirOf(self, id String) String {
+        return values.JoinPath([self.State(), strings.Copy(id)])
+    }
+
+    fn Adopted(self, id String) bool {
+        return values.FileExists(values.JoinPath([self.DirOf(id), "core.json"]))
+    }
+
+    fn Place(self, d Device, output String, side String, start i32, end i32) Result<bool, values.Fault> {
+        if !InputShareSides().Contains(side) || output == "" || cells.Length(output) > 64 || end <= start {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "Not a screen position")))
+        }
+        if !self.CanPlace(d) && !self.Places().Has(d.IdValue()) {
+            return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s cannot use this keyboard and pointer"), d.Name())))
+        }
+        const table = self.Places()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const other = entry.Clone()
+            if key != d.IdValue() && other.Output() == output && other.Side() == side && other.Start() < end && start < other.End() {
+                other.SetEnd(0)
+                other.SetStart(other.End())
+            }
+        }
+        const found = values.ValueOr<InputPlace>(self.Places().Get(d.IdValue()), NoInputPlace())
+        const p = found.Clone() if !found.IsNull() else NewInputPlace()
+        const fresh = !self.Places().Has(d.IdValue())
+        p.SetOutput(strings.Copy(output))
+        p.SetSide(strings.Copy(side))
+        p.SetStart(start)
+        p.SetEnd(end)
+        p.SetAddress("")
+        self.Places().Set(d.IdValue(), p.Clone())
+        const kept = self.Places()
+        for other in kept.Keys().Copy().Items() {
+            const place = kept.At(other)
+            if place.End() <= place.Start() { self.ForgetPlace(other) }
+        }
+        self.Save()
+        if self.Adopted(d.IdValue()) {
+            self.Bind(d)
+        } else {
+            p.SetState("waiting")
+            const owner = self.Clone()
+            const d2 = d.Clone()
+            fibers.Start(fn() void capture($owner, $d2) {
+                owner.AskCore(d2)
+            })
+        }
+        if fresh {
+            self.Refresh()
+        }
+        self.EmitChanged(d.IdValue())
+        .Ok(true)
+    }
+
+    fn Remove(self, id String) void {
+        if !self.Places().Has(id) return
+        self.ForgetPlace(id)
+        self.Save()
+        self.Refresh()
+    }
+
+    fn ForgetDevice(self, d Device) void {
+        self.Remove(d.IdValue())
+        InputShareRemoveTree(self.DirOf(d.IdValue()))
+    }
+
+    fn ForgetPlace(self, id String) void {
+        discard self.Places().Unset(id)
+        self.Command("{\"cmd\":\"forget\",\"id\":" + InputShareQuote(id) + "}")
+        self.EmitChanged(id)
+    }
+
+    fn AskCore(self, d Device) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            discard values.MakeDirectories(self.DirOf(d.IdValue()))
+            const done = self.Screen().RequestInput(d, self.DirOf(d.IdValue())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFailed(d, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn OnAdmitted(self, d Device, coreId String, coreName String, coreKey String, port i32) void {
+        const p = values.ValueOr<InputPlace>(self.Places().Get(d.IdValue()), NoInputPlace())
+        if p.IsNull() return
+        const owner = self.Clone()
+        const d2 = d.Clone()
+        const p2 = p.Clone()
+        const coreId2 = strings.Copy(coreId)
+        const coreName2 = strings.Copy(coreName)
+        const coreKey2 = strings.Copy(coreKey)
+        fibers.Start(fn() void capture($owner, $d2, $p2, $coreId2, $coreName2, $coreKey2, port) {
+            owner.Adopt(d2, p2, coreId2, coreName2, coreKey2, port)
+        })
+    }
+
+    fn Adopt(self, d Device, p InputPlace, coreId String, coreName String, coreKey String, port i32) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Screen().AdoptCore(self.DirOf(d.IdValue()), coreId, coreName, coreKey) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            p.SetPort(port)
+            self.Save()
+            self.Bind(d)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitFailed(d, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Bind(self, d Device) void {
+        const p = values.ValueOr<InputPlace>(self.Places().Get(d.IdValue()), NoInputPlace())
+        if p.IsNull() || !self.Adopted(d.IdValue()) return
+        const addr = self.Screen().AddressOf(d)
+        if addr.IsNull() {
+            if p.Address() != "" {
+                self.Command("{\"cmd\":\"forget\",\"id\":" + InputShareQuote(d.IdValue()) + "}")
+            }
+            p.SetAddress("")
+            self.ApplyState(d.IdValue(), "offline")
+            return
+        }
+        const core = "[" + addr.ToText() + "]:" + format.I32(p.Port()) if addr.IsV6().Same(true) else addr.ToText() + ":" + format.I32(p.Port())
+        if self.Helper().IsNull() {
+            p.SetAddress("")
+            return
+        }
+        if p.Address() == core && p.State() != "offline" && p.State() != "waiting" return
+        p.SetAddress(strings.Copy(core))
+        self.ApplyState(d.IdValue(), "connecting")
+        self.Command("{\"cmd\":\"place\",\"id\":" + InputShareQuote(d.IdValue()) + ",\"core\":" + InputShareQuote(core) + ",\"state\":" + InputShareQuote(self.DirOf(d.IdValue())) + ",\"output\":" + InputShareQuote(p.Output()) + ",\"side\":" + InputShareQuote(p.Side()) + ",\"start\":" + format.I32(p.Start()) + ",\"end\":" + format.I32(p.End()) + "}")
+    }
+
+    fn ApplyState(self, id String, valueValue String) void {
+        const p = values.ValueOr<InputPlace>(self.Places().Get(id), NoInputPlace())
+        if p.IsNull() || p.State() == valueValue return
+        p.SetState(strings.Copy(valueValue))
+        self.EmitChanged(id)
+    }
+
+    fn Refresh(self) void {
+        if !self.Available() {
+            self.StopHelper()
+            return
+        }
+        var wanted = self.Places().Size() > 0
+        var candidates = false
+        for d in self.Devices().Call().Items() {
+            if self.CanPlace(d) {
+                wanted = true
+                if !self.Places().Has(d.IdValue()) {
+                    candidates = true
+                }
+            }
+        }
+        if !wanted {
+            self.StopHelper()
+            return
+        }
+        if self.Helper().IsNull() {
+            self.StartHelper()
+            return
+        }
+        for d2 in self.Devices().Call().Items() {
+            if self.Places().Has(d2.IdValue()) {
+                self.Bind(d2)
+            }
+        }
+        if candidates != self.Probing() {
+            self.SetProbing(candidates)
+            self.Command("{\"cmd\":\"probe\",\"on\":" + ("true" if candidates else "false") + "}")
+        }
+    }
+
+    fn StartHelper(self) void {
+        if !self.Helper().IsNull() || self.RestartId() != 0 return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = streams.NewSubprocess(cells.TextsOf([self.Binary(), "-edges", "-name", self.OwnName().Call(), "-layout", SintyScreenKeyboardLayout()]), 1 | 4) else fault {
+                failure = .Some(fault)
+                break
+            }
+            self.SetHelper(got.Clone())
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: the edge helper did not start: " + e.Message)
+                self.SetHelper(streams.NoSubprocess())
+                return
+            }
+            None: {}
+        }
+        self.SetStopping(false)
+        self.SetCommands(self.Helper().StdinPipe().Clone())
+        self.SetProbing(false)
+        for p in self.Places().Values().Items() {
+            p.SetAddress("")
+        }
+        const proc = self.Helper()
+        const owner = self.Clone()
+        const proc2 = proc.Clone()
+        fibers.Start(fn() void capture($owner, $proc2) {
+            owner.ReadEvents(owner.Helper().StdoutPipe().Clone(), proc2)
+        })
+        const proc3 = proc.Clone()
+        const owner3 = self.Clone()
+        fibers.Start(fn() void capture($proc3, $owner3) {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const outcome = proc3.Wait(streams.NoCancellable())
+                const got = outcome else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                discard got
+                break
+            }
+            if !owner3.Helper().Same(proc3) return
+            owner3.SetHelper(streams.NoSubprocess())
+            owner3.SetCommands(streams.NoOutputStream())
+            owner3.SetProbing(false)
+            for id in owner3.Places().Keys().Items() {
+                owner3.ApplyState(id, "offline")
+            }
+            if owner3.Stopping() return
+            const owner2 = owner3.Clone()
+            owner3.SetRestartId(sit.AddTimeoutSeconds(0, 3, fn() bool capture($owner2) {
+                owner2.SetRestartId(0)
+                owner2.Refresh()
+                return false
+            }))
+        })
+        self.Refresh()
+    }
+
+    fn StopHelper(self) void {
+        if self.Helper().IsNull() return
+        self.SetStopping(true)
+        self.Command("{\"cmd\":\"quit\"}")
+        self.Helper().SendSignal(15)
+        self.SetHelper(streams.NoSubprocess())
+        self.SetCommands(streams.NoOutputStream())
+        self.SetProbing(false)
+    }
+
+    fn Command(self, line String) void {
+        if self.Commands().IsNull() return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Commands().PutString(line + "\n", streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got2 = self.Commands().Flush(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("nearby: edge helper: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn ReadEvents(self, stream streams.InputStream, proc streams.Subprocess) void {
+        while true {
+            var line Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = stream.ReadLine(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                line = cells.CopyOption(got)
+                break
+            }
+            match failure {
+                Some(e): {
+                    return
+                }
+                None: {}
+            }
+            if line.IsNone() return
+            if !self.Helper().Same(proc) return
+            self.HandleEvent(cells.OrEmpty(line))
+        }
+    }
+
+    fn HandleEvent(self, line String) void {
+        const parser = jsondoc.NewParser()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = parser.LoadFromData(line) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                return
+            }
+            None: {}
+        }
+        const root = parser.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return
+        const o = root.GetObject()
+        const event = o.GetStringMemberWithDefault("event", "")
+        const id = o.GetStringMemberWithDefault("id", "")
+        if event == "pushed" {
+            self.EmitPushed(o.GetStringMemberWithDefault("output", ""), o.GetStringMemberWithDefault("side", ""), o.GetDoubleMemberWithDefault("position", 0.0), o.GetDoubleMemberWithDefault("length", 0.0))
+        }
+        if event == "pressing" {
+            while true {
+                if !self.Places().Has(id) break
+                self.EmitPressing(id, o.GetStringMemberWithDefault("output", ""), o.GetStringMemberWithDefault("side", ""), o.GetDoubleMemberWithDefault("position", 0.0), o.GetDoubleMemberWithDefault("progress", 0.0))
+                break
+            }
+        }
+        if event == "window" {
+            while true {
+                if !self.Places().Has(id) break
+                self.EmitWindowDragged(id, o.GetStringMemberWithDefault("state", ""), o.GetStringMemberWithDefault("app_id", ""), values.IntOfI64(o.GetIntMemberWithDefault("pid", 0)), o.GetStringMemberWithDefault("output", ""), o.GetStringMemberWithDefault("side", ""), o.GetDoubleMemberWithDefault("fraction", 0.0))
+                break
+            }
+        }
+        if event == "connected" || event == "left" {
+            self.ApplyState(id, "connected")
+        }
+        if event == "entered" {
+            self.ApplyState(id, "active")
+        }
+        if event == "disconnected" {
+            self.ApplyState(id, "connecting")
+        }
+        if event == "error" {
+            const p = values.ValueOr<InputPlace>(self.Places().Get(id), NoInputPlace())
+            if !p.IsNull() {
+                p.SetAddress("")
+                self.ApplyState(id, "offline")
+            }
+        }
+        if event == "unavailable" {
+            values.Warn("nearby: this desktop does not hand its input to other devices: " + o.GetStringMemberWithDefault("error", ""))
+        }
+    }
+
+    fn Load(self) void {
+        const parser = jsondoc.NewParser()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = parser.LoadFromFile(self.Store()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                return
+            }
+            None: {}
+        }
+        const root = parser.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return
+        const all = root.GetObject()
+        for id in all.GetMembers().Items() {
+            const node = all.GetMember(id)
+            if node.GetNodeType() != jsondoc.NodeType.Object || !PacketValidDeviceId(.Some(strings.Copy(id))) continue
+            const o = node.GetObject()
+            const p = NewInputPlace()
+            p.SetOutput(o.GetStringMemberWithDefault("output", ""))
+            p.SetSide(o.GetStringMemberWithDefault("side", ""))
+            p.SetStart(values.IntOfI64(o.GetIntMemberWithDefault("start", 0)))
+            p.SetEnd(values.IntOfI64(o.GetIntMemberWithDefault("end", 0)))
+            p.SetPort(values.IntOfI64(o.GetIntMemberWithDefault("port", i64.From(SintyScreenPort()))))
+            p.SetState("offline")
+            if p.Output() == "" || !InputShareSides().Contains(p.Side()) || p.End() <= p.Start() || p.Port() <= 0 || p.Port() > 65535 continue
+            self.Places().Set(strings.Copy(id), p.Clone())
+        }
+    }
+
+    fn Save(self) void {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        const table = self.Places()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.BeginObject()
+            b.SetMemberName("output")
+            b.AddStringValue(entry.Output())
+            b.SetMemberName("side")
+            b.AddStringValue(entry.Side())
+            b.SetMemberName("start")
+            b.AddIntValue(i64.From(entry.Start()))
+            b.SetMemberName("end")
+            b.AddIntValue(i64.From(entry.End()))
+            b.SetMemberName("port")
+            b.AddIntValue(i64.From(entry.Port()))
+            b.EndObject()
+        }
+        b.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b.GetRoot())
+        gen.SetPretty(true)
+        var failure Option<values.Fault> = .None
+        while true {
+            discard values.MakeDirectories(values.DirectoryName(self.Store()))
+            const got = values.WriteFile(self.Store(), values.OctetsOfText(gen.ToData())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("nearby: " + self.Store() + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoInputShare() InputShare { InputShare { cell = cells.NullCell<inputShareData>() } }
+
+fn inputShareFields() inputShareData {
+
+    inputShareData {
+        screen = NoSintyScreen()
+        devices = NoInputDevices()
+        ownName = NoScreenName()
+        binary = ""
+        stateValue = ""
+        store = ""
+        places = cells.TextMap<InputPlace>(fn(value InputPlace) InputPlace { value.Clone() })
+        helper = streams.NoSubprocess()
+        commands = streams.NoOutputStream()
+        probing = false
+        restartId = 0
+        stopping = false
+        changedEvent = cells.NewSignal<String>()
+        pushedEvent = cells.NewSignal<inputSharePushed>()
+        pressingEvent = cells.NewSignal<inputSharePressing>()
+        failedEvent = cells.NewSignal<inputShareFailed>()
+        windowDraggedEvent = cells.NewSignal<inputShareWindowDragged>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshInputShare() InputShare {
+
+    InputShare { cell = cells.NewCell(inputShareFields()) }
+}
+
+fn NewInputShare(screen SintyScreen, devices InputDevices, ownName ScreenName, binary String, stateValue String, configDir String) InputShare {
+    const made = freshInputShare()
+    made.SetScreen(screen.Clone())
+    made.SetDevices(devices.Clone())
+    made.SetOwnName(ownName.Clone())
+    made.SetBinary(strings.Copy(binary))
+    made.SetState(strings.Copy(stateValue))
+    made.SetStore(values.JoinPath([strings.Copy(configDir), InputShareFile()]))
+    made.Load()
+    const owner = made.Clone()
+    discard screen.OnInputAdmitted(fn(value1 Device, value2 String, value3 String, value4 String, value5 i32) void capture($owner) { discard owner.OnAdmitted(value1, value2, value3, value4, value5) })
+    made
+}
+
+@threadlocal
+var inputShareSidesKept cells.List<String> = cells.TextsOf(["left", "right", "top", "bottom"])
+
+fn InputShareSides() cells.List<String> { inputShareSidesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn InputShareFile() String { "input-places.json" }
+
+fn InputShareQuote(s String) String {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Value)
+    node.SetString(s)
+    return jsondoc.ToString(node, false)
+}
+
+fn InputShareRemoveTree(path String) void {
+    const dir = platform.FileForPath(path)
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.EnumerateChildren(dir, false) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const e = got.Clone()
+        var info = platform.NoFileInfo()
+        while true {
+            info = e.NextFile()
+            if !(!info.IsNull()) break
+            const child = dir.GetChild(info.GetName())
+            if info.GetFileType() == platform.FileKind.Directory {
+                InputShareRemoveTree(cells.OrEmpty(child.GetPath()))
+            } else {
+                const got2 = child.Delete() else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+        }
+        if !failure.IsNone() break
+        const got2 = dir.Delete() else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Debug("nearby: " + path + ": " + e.Message)
+        }
+        None: {}
+    }
+}

@@ -1,0 +1,642 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import std.text as strings
+
+struct sendProgressData {
+    run fn(i64, i64) void
+}
+
+struct SendProgress implements cells.Handle<SendProgress> {
+    cell cells.Cell<sendProgressData>
+
+    fn Clone(self) SendProgress { SendProgress { cell = self.cell.Clone() } }
+
+    fn Same(self, other SendProgress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, done i64, total i64) void { self.cell.With(fn(data sendProgressData) void capture(done, total) { runSendProgress(data.run, done, total) }) }
+}
+
+fn NoSendProgress() SendProgress { SendProgress { cell = cells.NullCell<sendProgressData>() } }
+
+fn NewSendProgress($run fn(i64, i64) void) SendProgress { SendProgress { cell = cells.NewCell<sendProgressData>(sendProgressData { run = run }) } }
+
+fn runSendProgress(call fn(i64, i64) void, done i64, total i64) void { call(done, total) }
+
+struct foreignPeerData {
+    id String
+    protocol String
+    name String
+    deviceType String
+    address String
+    port i32
+    scheme String
+    fingerprint String
+    endpointInfo values.Octets
+    seen i64
+}
+
+struct ForeignPeer implements cells.Handle<ForeignPeer> {
+    cell cells.Cell<foreignPeerData>
+
+    fn Clone(self) ForeignPeer { ForeignPeer { cell = self.cell.Clone() } }
+
+    fn Same(self, other ForeignPeer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Protocol(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.protocol) }) }
+
+    fn SetProtocol(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.protocol = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn Address(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.address) }) }
+
+    fn SetAddress(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.address = strings.Copy(value) }) }
+
+    fn Port(self) i32 { cells.Read(self.cell, fn(data foreignPeerData) i32 { data.port }) }
+
+    fn SetPort(self, value i32) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.port = value }) }
+
+    fn Scheme(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.scheme) }) }
+
+    fn SetScheme(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.scheme = strings.Copy(value) }) }
+
+    fn Fingerprint(self) String { cells.Read(self.cell, fn(data foreignPeerData) String { strings.Copy(data.fingerprint) }) }
+
+    fn SetFingerprint(self, value String) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.fingerprint = strings.Copy(value) }) }
+
+    fn EndpointInfo(self) values.Octets { cells.Read(self.cell, fn(data foreignPeerData) values.Octets { data.endpointInfo.Clone() }) }
+
+    fn SetEndpointInfo(self, value values.Octets) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.endpointInfo = value.Clone() }) }
+
+    fn Seen(self) i64 { cells.Read(self.cell, fn(data foreignPeerData) i64 { data.seen }) }
+
+    fn SetSeen(self, value i64) void { self.cell.Edit(fn(&data foreignPeerData) void capture(value) { data.seen = value }) }
+
+    fn Stale(self) bool {
+        return values.MonotonicMicros() - self.Seen() > ForeignPeerStaleSeconds() * 1000000
+    }
+
+    fn Touch(self) void {
+        self.SetSeen(values.MonotonicMicros())
+    }
+
+    fn ToDict(self) cells.Map<String, appcore.Variant> {
+        const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
+        d.Set("id", self.IdValue())
+        d.Set("name", self.Name())
+        d.Set("type", self.DeviceType())
+        d.Set("icon", DeviceIconFor(self.DeviceType()))
+        d.Set("reachable", true)
+        d.Set("paired", false)
+        d.Set("pair-state", "none")
+        d.Set("protocol", self.Protocol())
+        d.Set("address", self.Address())
+        d.Set("can-receive", true)
+        d.Set("plugins", cells.TextsOf(["share"]))
+        return d
+    }
+}
+
+fn NoForeignPeer() ForeignPeer { ForeignPeer { cell = cells.NullCell<foreignPeerData>() } }
+
+fn foreignPeerFields() foreignPeerData {
+
+    foreignPeerData {
+        id = ""
+        protocol = ""
+        name = ""
+        deviceType = "phone"
+        address = ""
+        port = 0
+        scheme = "https"
+        fingerprint = ""
+        endpointInfo = values.NoOctets()
+        seen = 0
+    }
+}
+
+fn freshForeignPeer() ForeignPeer {
+
+    ForeignPeer { cell = cells.NewCell(foreignPeerFields()) }
+}
+
+fn NewForeignPeer(id String, protocol String) ForeignPeer {
+    const made = freshForeignPeer()
+    made.SetIdValue(strings.Copy(id))
+    made.SetProtocol(strings.Copy(protocol))
+    made.Touch()
+    made
+}
+
+fn ForeignPeerStaleSeconds() i64 { 120 }
+
+struct incomingOfferData {
+    waiting SourceFunc
+    id String
+    protocol String
+    sender String
+    deviceType String
+    text String
+    pin String
+    peerId String
+    decision Decision
+    files cells.List<IncomingFile>
+    cancellable streams.Cancellable
+    decidedEvent cells.Signal<bool>
+}
+
+struct IncomingOffer implements cells.Handle<IncomingOffer> {
+    cell cells.Cell<incomingOfferData>
+
+    fn Clone(self) IncomingOffer { IncomingOffer { cell = self.cell.Clone() } }
+
+    fn Same(self, other IncomingOffer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Waiting(self) SourceFunc { cells.Read(self.cell, fn(data incomingOfferData) SourceFunc { data.waiting.Clone() }) }
+
+    fn SetWaiting(self, value SourceFunc) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.waiting = value.Clone() }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Protocol(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.protocol) }) }
+
+    fn SetProtocol(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.protocol = strings.Copy(value) }) }
+
+    fn Sender(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.sender) }) }
+
+    fn SetSender(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.sender = strings.Copy(value) }) }
+
+    fn DeviceType(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.deviceType) }) }
+
+    fn SetDeviceType(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.deviceType = strings.Copy(value) }) }
+
+    fn Text(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.text) }) }
+
+    fn SetText(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.text = strings.Copy(value) }) }
+
+    fn Pin(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.pin) }) }
+
+    fn SetPin(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.pin = strings.Copy(value) }) }
+
+    fn PeerId(self) String { cells.Read(self.cell, fn(data incomingOfferData) String { strings.Copy(data.peerId) }) }
+
+    fn SetPeerId(self, value String) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.peerId = strings.Copy(value) }) }
+
+    fn Decision(self) Decision { cells.Read(self.cell, fn(data incomingOfferData) Decision { data.decision }) }
+
+    fn SetDecision(self, value Decision) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.decision = value }) }
+
+    fn Files(self) cells.List<IncomingFile> { cells.Read(self.cell, fn(data incomingOfferData) cells.List<IncomingFile> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<IncomingFile>) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Cancellable(self) streams.Cancellable { cells.Read(self.cell, fn(data incomingOfferData) streams.Cancellable { data.cancellable.Clone() }) }
+
+    fn SetCancellable(self, value streams.Cancellable) void { self.cell.Edit(fn(&data incomingOfferData) void capture(value) { data.cancellable = value.Clone() }) }
+
+    fn OnDecided(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data incomingOfferData) cells.Signal<bool> { data.decidedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitDecided(self) void { cells.Read(self.cell, fn(data incomingOfferData) cells.Signal<bool> { data.decidedEvent.Clone() }).Emit(true) }
+
+    fn ForgetDecided(self, id u64) void { cells.Read(self.cell, fn(data incomingOfferData) cells.Signal<bool> { data.decidedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data incomingOfferData) cells.Signal<bool> { data.decidedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn DeviceId(self) String {
+        return self.PeerId() if self.PeerId() != "" else self.Protocol() + ":" + self.Sender()
+    }
+
+    fn TotalSize(self) i64 {
+        var t i64 = 0
+        for f in self.Files().Items() {
+            t += values.MaxLong(0, f.Size())
+        }
+        return t
+    }
+
+    fn AddFile(self, name String, size i64) IncomingFile {
+        const fid = values.NewUuid()
+        const f = NewIncomingFile(fid, FilesSafeName(.Some(strings.Copy(name))), size, values.JoinPath([FilesStagingDir(), fid + ".part"]))
+        self.Files().Add(f.Clone())
+        return f
+    }
+
+    fn Summary(self) String {
+        if self.Files().Size() == 0 return self.Text()
+        if self.Files().Size() == 1 return self.Files().At(0).Filename()
+        return i18n.Fill1(i18n.TrNIn("singularity-nearby", "%d file", "%d files", self.Files().Size()), format.I32(self.Files().Size()))
+    }
+
+    fn Decide(self, accept bool) void {
+        if self.Decision() != Decision.Undecided return
+        self.SetDecision(Decision.Accepted if accept else Decision.Declined)
+        self.EmitDecided()
+        if !self.Waiting().IsNull() {
+            const cb = self.Waiting()
+            self.SetWaiting(NoSourceFunc())
+            const hook = cb.Clone()
+            discard sit.AddIdle(200, fn() bool capture($hook) { hook.Call() })
+        }
+    }
+
+    fn Wait(self) bool {
+        if self.Decision() == Decision.Undecided {
+            const waiting = fibers.Current()
+            const resume = NewSourceFunc(fn() bool capture($waiting) {
+                waiting.Resume()
+                false
+            })
+            self.SetWaiting(resume.Clone())
+            fibers.Pause()
+        }
+        return self.Decision() == Decision.Accepted
+    }
+
+    fn Cancel(self) void {
+        self.Cancellable().Cancel()
+        self.Decide(false)
+    }
+}
+
+fn NoIncomingOffer() IncomingOffer { IncomingOffer { cell = cells.NullCell<incomingOfferData>() } }
+
+fn incomingOfferFields() incomingOfferData {
+
+    incomingOfferData {
+        waiting = NoSourceFunc()
+        id = ""
+        protocol = ""
+        sender = ""
+        deviceType = "phone"
+        text = ""
+        pin = ""
+        peerId = ""
+        decision = Decision.Undecided
+        files = cells.Handles<IncomingFile>()
+        cancellable = streams.NewCancellable()
+        decidedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshIncomingOffer() IncomingOffer {
+
+    IncomingOffer { cell = cells.NewCell(incomingOfferFields()) }
+}
+
+fn NewIncomingOffer(protocol String, sender String) IncomingOffer {
+    const made = freshIncomingOffer()
+    made.SetIdValue(values.NewUuid())
+    made.SetProtocol(strings.Copy(protocol))
+    made.SetSender(strings.Copy(sender))
+    made
+}
+
+struct foreignProtocolData {
+    host ForeignHost
+}
+
+enum foreignProtocolSort {
+    Plain
+    LocalSend(cells.Cell<localSendData>)
+    QuickShare(cells.Cell<quickShareData>)
+}
+
+methods foreignProtocolSort {
+    fn Clone(self) foreignProtocolSort {
+        match self {
+            Plain: .Plain
+            LocalSend(held): .LocalSend(held.Clone())
+            QuickShare(held): .QuickShare(held.Clone())
+        }
+    }
+
+    fn asLocalSend(self, node ForeignProtocol) LocalSend {
+        match self {
+            LocalSend(held): LocalSend { base = node.Clone() cell = held.Clone() }
+            _: NoLocalSend()
+        }
+    }
+
+    fn isLocalSend(self) bool {
+        match self {
+            LocalSend(_held): true
+            _: false
+        }
+    }
+
+    fn asQuickShare(self, node ForeignProtocol) QuickShare {
+        match self {
+            QuickShare(held): QuickShare { base = node.Clone() cell = held.Clone() }
+            _: NoQuickShare()
+        }
+    }
+
+    fn isQuickShare(self) bool {
+        match self {
+            QuickShare(_held): true
+            _: false
+        }
+    }
+}
+
+struct ForeignProtocol implements cells.Handle<ForeignProtocol> {
+    cell cells.Cell<foreignProtocolData>
+    sort foreignProtocolSort
+
+    fn Clone(self) ForeignProtocol { ForeignProtocol { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other ForeignProtocol) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Host(self) ForeignHost { cells.Read(self.cell, fn(data foreignProtocolData) ForeignHost { data.host.Clone() }) }
+
+    fn SetHost(self, value ForeignHost) void { self.cell.Edit(fn(&data foreignProtocolData) void capture(value) { data.host = value.Clone() }) }
+
+    fn IdValue(self) String {
+        if self.IsQuickShare() return self.AsQuickShare().IdValue()
+        if self.IsLocalSend() return self.AsLocalSend().IdValue()
+        panic("abstract")
+    }
+
+    fn Start(self) bool {
+        if self.IsQuickShare() return self.AsQuickShare().Start()
+        if self.IsLocalSend() return self.AsLocalSend().Start()
+        panic("abstract")
+    }
+
+    fn Stop(self) void {
+        if self.IsQuickShare() {
+            self.AsQuickShare().Stop()
+            return
+        }
+        if self.IsLocalSend() {
+            self.AsLocalSend().Stop()
+            return
+        }
+        panic("abstract")
+    }
+
+    fn VisibilityChanged(self) void {
+        if self.IsQuickShare() {
+            self.AsQuickShare().VisibilityChanged()
+            return
+        }
+        if self.IsLocalSend() {
+            self.AsLocalSend().VisibilityChanged()
+            return
+        }
+        panic("abstract")
+    }
+
+    fn Scan(self) void {
+        if self.IsQuickShare() {
+            self.AsQuickShare().Scan()
+            return
+        }
+        if self.IsLocalSend() {
+            self.AsLocalSend().Scan()
+            return
+        }
+        panic("abstract")
+    }
+
+    fn Send(self, peer ForeignPeer, files cells.List<platform.File>, text Option<String>, cancellable streams.Cancellable, progress SendProgress) Result<bool, values.Fault> {
+        if self.IsQuickShare() return self.AsQuickShare().Send(peer, files, text, cancellable, progress)
+        if self.IsLocalSend() return self.AsLocalSend().Send(peer, files, text, cancellable, progress)
+        panic("abstract")
+    }
+
+    fn AsLocalSend(self) LocalSend { self.sort.asLocalSend(self) }
+
+    fn IsLocalSend(self) bool { self.sort.isLocalSend() }
+
+    fn AsQuickShare(self) QuickShare { self.sort.asQuickShare(self) }
+
+    fn IsQuickShare(self) bool { self.sort.isQuickShare() }
+}
+
+fn NoForeignProtocol() ForeignProtocol { ForeignProtocol { cell = cells.NullCell<foreignProtocolData>() sort = .Plain } }
+
+fn foreignProtocolFields() foreignProtocolData {
+
+    foreignProtocolData {
+        host = NoForeignHost()
+    }
+}
+
+fn ForeignProtocolDescribe(files cells.List<platform.File>, &total i64) Result<cells.List<platform.FileInfo>, values.Fault> {
+    const infos = cells.NewList<platform.FileInfo>(fn(value platform.FileInfo) platform.FileInfo { value.Clone() }, fn(left platform.FileInfo, right platform.FileInfo) bool { false })
+    total = 0
+    for f in files.Items() {
+        const got = platform.QueryInfo(f, true) else fault { return .Err(fault) }
+        const info = got.Clone()
+        if info.GetFileType() != platform.FileKind.Regular {
+            return .Err(values.NewFault("GLib.IOError.NOT_REGULAR_FILE", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s is not a file"), info.GetDisplayName())))
+        }
+        total += info.GetSize()
+        infos.Add(info.Clone())
+    }
+    return .Ok(infos)
+}
+
+fn ForeignProtocolMimeOf(info platform.FileInfo) String {
+    const ct = info.GetContentType()
+    const mime Option<String> = .Some(gio.ContentTypeGetMimeType(cells.OrEmpty(ct))) if !ct.IsNone() else .None
+    return cells.Or(mime, "application/octet-stream")
+}
+
+struct weakForeignHost {
+    cell cells.Weak<foreignHostData>
+    sort weakForeignHostSort
+
+    fn Clone(self) weakForeignHost { weakForeignHost { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Get(self) ForeignHost { ForeignHost { cell = self.cell.Get() sort = self.sort.Get() } }
+}
+
+enum weakForeignHostSort {
+    Plain
+    Service(cells.Weak<serviceData>)
+}
+
+methods weakForeignHostSort {
+    fn Clone(self) weakForeignHostSort {
+        match self {
+            Plain: .Plain
+            Service(held): .Service(held.Clone())
+        }
+    }
+
+    fn Get(self) foreignHostSort {
+        match self {
+            Plain: .Plain
+            Service(held): .Service(held.Get())
+        }
+    }
+}
+
+fn weakenForeignHostSort(sort foreignHostSort) weakForeignHostSort {
+    match sort {
+        Plain: .Plain
+        Service(held): .Service(held.Weak())
+    }
+}
+
+struct foreignHostData {
+    made bool
+}
+
+enum foreignHostSort {
+    Plain
+    Service(cells.Cell<serviceData>)
+}
+
+methods foreignHostSort {
+    fn Clone(self) foreignHostSort {
+        match self {
+            Plain: .Plain
+            Service(held): .Service(held.Clone())
+        }
+    }
+
+    fn asService(self, node ForeignHost) Service {
+        match self {
+            Service(held): Service { base = node.Clone() cell = held.Clone() }
+            _: NoService()
+        }
+    }
+
+    fn isService(self) bool {
+        match self {
+            Service(_held): true
+            _: false
+        }
+    }
+}
+
+struct ForeignHost implements cells.Handle<ForeignHost> {
+    cell cells.Cell<foreignHostData>
+    sort foreignHostSort
+
+    fn Clone(self) ForeignHost { ForeignHost { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other ForeignHost) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Weak(self) weakForeignHost { weakForeignHost { cell = self.cell.Weak() sort = weakenForeignHostSort(self.sort) } }
+
+    fn OwnName(self) String {
+        if self.IsService() return self.AsService().OwnName()
+        panic("abstract")
+    }
+
+    fn OwnType(self) String {
+        if self.IsService() return self.AsService().OwnType()
+        panic("abstract")
+    }
+
+    fn OwnId(self) String {
+        if self.IsService() return self.AsService().OwnId()
+        panic("abstract")
+    }
+
+    fn VisibleToEveryone(self) bool {
+        if self.IsService() return self.AsService().VisibleToEveryone()
+        panic("abstract")
+    }
+
+    fn PeerSeen(self, peer ForeignPeer) void {
+        if self.IsService() {
+            self.AsService().PeerSeen(peer)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn Offer(self, offer IncomingOffer) void {
+        if self.IsService() {
+            self.AsService().Offer(offer)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn OfferProgress(self, offer IncomingOffer, file IncomingFile, done i64) void {
+        if self.IsService() {
+            self.AsService().OfferProgress(offer, file, done)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn OfferFileDone(self, offer IncomingOffer, file IncomingFile, ok bool, detail String) void {
+        if self.IsService() {
+            self.AsService().OfferFileDone(offer, file, ok, detail)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn OfferText(self, offer IncomingOffer) void {
+        if self.IsService() {
+            self.AsService().OfferText(offer)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn AsService(self) Service { self.sort.asService(self) }
+
+    fn IsService(self) bool { self.sort.isService() }
+}
+
+fn NoForeignHost() ForeignHost { ForeignHost { cell = cells.NullCell<foreignHostData>() sort = .Plain } }
+
+fn foreignHostFields() foreignHostData {
+
+    foreignHostData {
+        made = true
+    }
+}
