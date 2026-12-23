@@ -125,7 +125,6 @@ struct Bond implements cells.Handle<Bond> {
                     break
                 }
                 var sent i64 = 0
-                const buf = values.NewOctets(BondChunk())
                 for i in range(0, files.Size(), 1) {
                     const got = streams.OpenFile(cells.OrEmpty(files.At(i).GetPath())) else fault {
                         failure = .Some(fault)
@@ -144,7 +143,8 @@ struct Bond implements cells.Handle<Bond> {
                         if !failure.IsNone() break
                         var got2 u64 = 0
                         var count i64 = 0
-                        const got3 = input.ReadAll(buf.Slice(0, values.IntOfI64(values.MinLong(i64.From(BondChunk()), size - offset))), &count, cancellable) else fault {
+                        const part = values.NewOctets(values.IntOfI64(values.MinLong(i64.From(BondChunk()), size - offset)))
+                        const got3 = input.ReadAll(part, &count, cancellable) else fault {
                             failure = .Some(fault)
                             break
                         }
@@ -157,7 +157,7 @@ struct Bond implements cells.Handle<Bond> {
                             failure = .Some(values.NewFault("GLib.IOError.CANCELLED", o.Error()))
                             break
                         }
-                        self.Sender().Call(d, NewPacket(BondData(), jsondoc.NoObject()).SetString("id", o.IdValue()).SetInt("index", i64.From(i)).SetInt("offset", offset).SetString("data", values.EncodeBase64(buf.Slice(0, values.IntOfU64(got2)))))
+                        self.Sender().Call(d, NewPacket(BondData(), jsondoc.NoObject()).SetString("id", o.IdValue()).SetInt("index", i64.From(i)).SetInt("offset", offset).SetString("data", values.EncodeBase64(part.Slice(0, values.IntOfU64(got2)))))
                         offset += values.LongOfU64(got2)
                         sent += values.LongOfU64(got2)
                         progress.Call(sent, total)

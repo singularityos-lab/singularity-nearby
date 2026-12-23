@@ -1048,7 +1048,6 @@ struct Service implements cells.Handle<Service> {
                 owner.SetClipboardTime(stamp)
                 owner.EmitClipboardReceived(text, "account")
             })
-            const owner2 = self.Clone()
             self.Clipbox().Start()
         }
     }

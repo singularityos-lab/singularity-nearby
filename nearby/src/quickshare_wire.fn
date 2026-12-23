@@ -137,9 +137,8 @@ struct QuickShareWire implements cells.Handle<QuickShareWire> {
             break
         }
         self.SetWriting(false)
-        const next = self.Writers().RemoveAt(0)
-        if !next.IsNull() {
-            const hook = next.Resume()
+        if !self.Writers().IsEmpty() {
+            const hook = self.Writers().RemoveAt(0).Resume()
             discard sit.AddIdle(200, fn() bool capture($hook) { hook.Call() })
         }
         match left {
@@ -451,11 +450,11 @@ struct QuickShareWire implements cells.Handle<QuickShareWire> {
         discard header.Flag(4, false)
         discard header.Text(5, name)
         var offset i64 = 0
-        const buf = values.NewOctets(QuickShareWireChunk())
         while offset < size {
             var got u64 = 0
             var count i64 = 0
-            const got2 = input.ReadAll(buf.Slice(0, values.IntOfI64(values.MinLong(i64.From(QuickShareWireChunk()), size - offset))), &count, cancellable) else fault { return .Err(fault) }
+            const part = values.NewOctets(values.IntOfI64(values.MinLong(i64.From(QuickShareWireChunk()), size - offset)))
+            const got2 = input.ReadAll(part, &count, cancellable) else fault { return .Err(fault) }
             got = values.UlongOfI64(count)
             if got == 0 {
                 return .Err(values.NewFault("GLib.IOError.PARTIAL_INPUT", i18n.Fill1(i18n.TrIn("singularity-nearby", "%s became shorter while sending"), name)))
@@ -463,7 +462,7 @@ struct QuickShareWire implements cells.Handle<QuickShareWire> {
             const chunk = NewProtoWriter()
             discard chunk.Uint(1, 0)
             discard chunk.Int(2, offset)
-            discard chunk.Bytes(3, buf.Slice(0, values.IntOfU64(got)))
+            discard chunk.Bytes(3, part.Slice(0, values.IntOfU64(got)))
             const transfer = NewProtoWriter()
             discard transfer.Uint(1, values.UlongOfI32(QuickShareWirePacketData()))
             discard transfer.Message(2, header)

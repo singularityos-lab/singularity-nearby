@@ -234,7 +234,6 @@ struct NetChannel implements cells.Handle<NetChannel> {
         while true {
             var failure Option<values.Fault> = .None
             while true {
-                var len u64 = 0
                 const got = self.Reader().ReadLine(timeoutValue) else fault {
                     failure = .Some(fault)
                     break
@@ -275,13 +274,12 @@ struct NetChannel implements cells.Handle<NetChannel> {
             var text Option<String> = .None
             var failure Option<values.Fault> = .None
             while true {
-                var len u64 = 0
                 const got = self.Reader().ReadLine(self.Cancel()) else fault {
                     failure = .Some(fault)
                     break
                 }
                 text = cells.CopyOption(got)
-                if !text.IsNone() && len > values.UlongOfI32(NetChannelMaxLine()) {
+                if cells.Length(cells.OrEmpty(text)) > NetChannelMaxLine() {
                     text = .None
                 }
                 break

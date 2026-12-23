@@ -459,20 +459,21 @@ fn NewPayloadServer(system SystemConfig) Result<PayloadServer, values.Fault> {
 }
 
 fn Copy(from streams.InputStream, to streams.OutputStream, size i64, cancellable streams.Cancellable, progress ProgressFunc) Result<i64, values.Fault> {
-    const buffer = values.NewOctets(65536)
+    const room = 65536
     var done i64 = 0
     var lastReport i64 = 0
     while size < 0 || done < size {
-        var want = values.UlongOfI32(buffer.Size())
+        var want = values.UlongOfI32(room)
         if size >= 0 && values.UlongOfI64(size - done) < want {
             want = values.UlongOfI64(size - done)
         }
-        const got = from.Read(buffer.Slice(0, values.IntOfU64(want)), cancellable) else fault { return .Err(fault) }
+        const part = values.NewOctets(values.IntOfU64(want))
+        const got = from.Read(part, cancellable) else fault { return .Err(fault) }
         const n = got
         if n <= 0 break
         var written u64 = 0
         var count i64 = 0
-        const got2 = to.WriteAll(buffer.Slice(0, values.IntOfI64(n)), &count, cancellable) else fault { return .Err(fault) }
+        const got2 = to.WriteAll(part.Slice(0, values.IntOfI64(n)), &count, cancellable) else fault { return .Err(fault) }
         written = values.UlongOfI64(count)
         done += n
         if !progress.IsNull() && (done - lastReport > 262144 || done == size) {

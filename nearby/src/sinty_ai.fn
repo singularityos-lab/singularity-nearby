@@ -699,52 +699,22 @@ fn SintyAiLastTime(turns jsondoc.Array) i64 {
     return last.GetObject().GetIntMemberWithDefault("time", 0)
 }
 
+/// Returns the program name of a process command line, which ends every argument with a zero byte.
+fn ProgramOf(line values.Octets) String {
+    var size = 0
+    while size < line.Size() && line.At(size) != 0 { size += 1 }
+    values.BaseName(line.TextAt(0, size))
+}
+
 fn SintyAiLocked() bool {
-    var failure Option<values.Fault> = .None
+    const folder = values.OpenFolder("/proc") else { return false }
     while true {
-        const got = values.OpenFolder("/proc") else fault {
-            failure = .Some(fault)
-            break
-        }
-        const proc = got.Clone()
-        var name Option<String> = .None
-        while true {
-            name = proc.ReadName()
-            if !(!name.IsNone()) break
-            if !cells.IsDigit(values.UintOfI8(values.SmallOfU8(cells.ByteAt(cells.OrEmpty(name), 0)))) continue
-            var cmdline Option<String> = .None
-            var failure2 Option<values.Fault> = .None
-            while true {
-                const got2 = values.ReadFile("/proc/" + cells.OrEmpty(name) + "/cmdline") else fault {
-                    failure2 = .Some(fault)
-                    break
-                }
-                cmdline = .Some(got2.Text())
-                break
-            }
-            match failure2 {
-                Some(raised): {
-                    if raised.Matches("GLib.FileError") {
-                        const e = raised.Clone()
-                        continue
-                    } else {
-                        failure = .Some(raised.Clone())
-                        break
-                    }
-                }
-                None: {}
-            }
-            if values.BaseName(cells.OrEmpty(cmdline)) == SintyAiLockscreen() {
-                const got2 = platform.QueryInfo(platform.FileForPath("/proc/" + cells.OrEmpty(name)), true) else fault {
-                    failure = .Some(fault)
-                    break
-                }
-                const info = got2.Clone()
-                if info.GetAttributeUint32("unix::uid") == UserNumber() return true
-            }
-        }
-        if !failure.IsNone() break
-        break
+        const name = folder.ReadName() else { return false }
+        if !cells.IsDigit(u32.From(cells.ByteAt(name, 0))) continue
+        const line = values.ReadFile("/proc/" + name + "/cmdline") else { continue }
+        if ProgramOf(line) != SintyAiLockscreen() continue
+        const info = platform.QueryInfo(platform.FileForPath("/proc/" + name), true) else { return false }
+        if info.GetAttributeUint32("unix::uid") == UserNumber() return true
     }
-    return false
+    false
 }

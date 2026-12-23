@@ -247,3 +247,13 @@ test "transfers and notifications are described" {
     const nd = n.ToDict()
     expect(nd.At("can-reply").GetBoolean() && nd.At("actions").GetStrv().At(0) == "Snooze")
 }
+
+test "the program of a command line has no arguments" {
+    const line = values.OctetsOfText("/usr/libexec/singularity-lockscreen")
+    line.Add(0)
+    line.AddText("--now")
+    line.Add(0)
+    expect(ProgramOf(line) == "singularity-lockscreen")
+    expect(ProgramOf(values.OctetsOfText("/usr/bin/other")) == "other")
+    expect(ProgramOf(values.NewOctets(0)) != "singularity-lockscreen")
+}
