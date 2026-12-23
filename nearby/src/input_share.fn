@@ -360,7 +360,7 @@ struct InputShare implements cells.Handle<InputShare> {
     fn AskCore(self, d Device) void {
         var failure Option<values.Fault> = .None
         while true {
-            discard values.MakeDirectories(self.DirOf(d.IdValue()))
+            discard values.MakePrivateDirectories(self.DirOf(d.IdValue()))
             const done = self.Screen().RequestInput(d, self.DirOf(d.IdValue())) else fault {
                 failure = .Some(fault)
                 break
@@ -713,8 +713,8 @@ struct InputShare implements cells.Handle<InputShare> {
         gen.SetPretty(true)
         var failure Option<values.Fault> = .None
         while true {
-            discard values.MakeDirectories(values.DirectoryName(self.Store()))
-            const got = values.WriteFile(self.Store(), values.OctetsOfText(gen.ToData())) else fault {
+            discard values.MakePrivateDirectories(values.DirectoryName(self.Store()))
+            const got = values.WritePrivateFile(self.Store(), values.OctetsOfText(gen.ToData())) else fault {
                 failure = .Some(fault)
                 break
             }

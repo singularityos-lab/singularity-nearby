@@ -87,3 +87,24 @@ test "a whisper reaches the app and is not kept" {
     expect(ops.Size() == 0)
     together.DisconnectHandler(id)
 }
+
+test "a message in several parts arrives whole, whatever the order" {
+    const made = testService() else { panic("nothing came back") }
+    const together = made.Collab()
+    const got = values.NewTextVar("")
+    const heard = got.Clone()
+    const id = together.Lan().base.OnReceived(fn(person String, message jsondoc.Object) void capture($heard) {
+        heard.Set(person + ":" + message.GetStringMember("text"))
+    })
+    const whole = "{\"t\":\"note\",\"text\":\"caffè insieme\"}"
+    const raw = values.OctetsOfText(whole)
+    const cut = 23
+    const from = NewDevice("peer")
+    const second = NewPacket(LanTransportPacket(), jsondoc.NoObject()).SetString("c", "one").SetInt("i", 1).SetInt("n", 2).SetString("part", values.EncodeBase64(raw.Slice(cut, raw.Size())))
+    together.Lan().Handle(from, second)
+    expect(got.Get() == "")
+    const first = NewPacket(LanTransportPacket(), jsondoc.NoObject()).SetString("c", "one").SetInt("i", 0).SetInt("n", 2).SetString("part", values.EncodeBase64(raw.Slice(0, cut)))
+    together.Lan().Handle(from, first)
+    expect(got.Get() == "peer:caffè insieme")
+    together.Lan().base.DisconnectHandler(id)
+}

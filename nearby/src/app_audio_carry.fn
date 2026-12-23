@@ -134,7 +134,7 @@ fn AppAudioCarryImport(appId String, text String) void {
         }
         var outNode = jsondoc.NewNode(jsondoc.NodeType.Object)
         outNode.SetObject(root)
-        discard values.MakeDirectories(values.DirectoryName(AppAudioCarryPath()))
+        discard values.MakePrivateDirectories(values.DirectoryName(AppAudioCarryPath()))
         const done = values.WriteFile(AppAudioCarryPath(), values.OctetsOfText(jsondoc.ToString(outNode, true))) else fault {
             failure = .Some(fault)
             break

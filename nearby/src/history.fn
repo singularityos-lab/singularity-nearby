@@ -181,8 +181,8 @@ struct ReceivedHistory implements cells.Handle<ReceivedHistory> {
         gen.SetRoot(builder.GetRoot())
         var failure Option<values.Fault> = .None
         while true {
-            discard values.MakeDirectories(values.DirectoryName(self.File()))
-            const got = values.WriteFile(self.File(), values.OctetsOfText(gen.ToData())) else fault {
+            discard values.MakePrivateDirectories(values.DirectoryName(self.File()))
+            const got = values.WritePrivateFile(self.File(), values.OctetsOfText(gen.ToData())) else fault {
                 failure = .Some(fault)
                 break
             }

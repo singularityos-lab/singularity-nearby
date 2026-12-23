@@ -819,7 +819,7 @@ struct InternetTransport implements cells.Handle<InternetTransport> {
         gen.SetRoot(node)
         var failure Option<values.Fault> = .None
         while true {
-            const got = values.WriteFile(self.StatePath(), values.OctetsOfText(gen.ToData())) else fault {
+            const got = values.WritePrivateFile(self.StatePath(), values.OctetsOfText(gen.ToData())) else fault {
                 failure = .Some(fault)
                 break
             }

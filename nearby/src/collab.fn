@@ -9,7 +9,6 @@ import sinty.numeric
 import sinty.platform
 import sinty.values
 import sit
-import sit.gio
 import std.text as strings
 
 struct collabTransportReceived {
@@ -395,8 +394,7 @@ struct LanTransport implements cells.Handle<LanTransport> {
             for k in range(0, n, 1) {
                 buf.AddAll(values.DecodeBase64(cells.OrEmpty(parts.Get(k))))
             }
-            buf.AddAll(values.OctetsOfInts([0]))
-            const whole = CollabDecode(buf.Text())
+            const whole = CollabDecode(values.TextFrom(buf, 0))
             if !whole.IsNull() {
                 self.base.EmitReceived(d.IdValue(), whole)
             }
@@ -1987,12 +1985,11 @@ struct Collab implements cells.Handle<Collab> {
         root.SetArrayMember("history", h)
         var failure Option<values.Fault> = .None
         while true {
-            const done = values.WriteFile(self.StatePath(), values.OctetsOfText(CollabEncode(root))) else fault {
+            const done = values.WritePrivateFile(self.StatePath(), values.OctetsOfText(CollabEncode(root))) else fault {
                 failure = .Some(fault)
                 break
             }
             discard done
-            discard gio.Chmod(self.StatePath(), 384)
             break
         }
         match failure {

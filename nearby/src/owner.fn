@@ -73,7 +73,7 @@ struct Owner implements cells.Handle<Owner> {
         var failure Option<values.Fault> = .None
         while true {
             const dir = platform.FileForPath(self.ContactsDir())
-            discard values.MakeDirectories(self.ContactsDir())
+            discard values.MakePrivateDirectories(self.ContactsDir())
             const got = platform.MonitorFile(dir, true) else fault {
                 failure = .Some(fault)
                 break

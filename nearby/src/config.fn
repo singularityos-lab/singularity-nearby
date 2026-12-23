@@ -528,7 +528,7 @@ struct UserConfig implements cells.Handle<UserConfig> {
     fn SetCommands(self, value cells.List<RunCommand>) void { self.cell.Edit(fn(&data userConfigData) void capture(value) { data.commands = value.Clone() }) }
 
     fn Load(self) Result<bool, values.Fault> {
-        discard values.MakeDirectories(self.Dir())
+        discard values.MakePrivateDirectories(self.Dir())
         const kf = platform.NewKeyFile()
         const path = values.JoinPath([self.Dir(), "nearby.ini"])
         if values.FileExists(path) {
@@ -701,8 +701,8 @@ struct UserConfig implements cells.Handle<UserConfig> {
             const got = CertsGenerate(self.DeviceId()) else fault { return .Err(fault) }
             cert = .Some(strings.Copy(got.CertPem))
             key = .Some(strings.Copy(got.KeyPem))
-            const got2 = values.WriteFile(keyPath, values.OctetsOfText(cells.OrEmpty(key))) else fault { return .Err(fault) }
-            const got3 = values.WriteFile(certPath, values.OctetsOfText(cells.OrEmpty(cert))) else fault { return .Err(fault) }
+            const got2 = values.WritePrivateFile(keyPath, values.OctetsOfText(cells.OrEmpty(key))) else fault { return .Err(fault) }
+            const got3 = values.WritePrivateFile(certPath, values.OctetsOfText(cells.OrEmpty(cert))) else fault { return .Err(fault) }
         }
         self.SetCertificatePem(cells.OrEmpty(cert))
         self.SetPrivateKeyPem(cells.OrEmpty(key))
@@ -770,7 +770,7 @@ struct UserConfig implements cells.Handle<UserConfig> {
             kf.SetString("Settings", "Relay", self.Relay())
         }
         const devicesDir = values.JoinPath([self.Dir(), "devices"])
-        discard values.MakeDirectories(devicesDir)
+        discard values.MakePrivateDirectories(devicesDir)
         for r in self.Trusted().Values().Items() {
             const group = "Device " + r.IdValue()
             kf.SetString(group, "Name", r.Name())
@@ -792,10 +792,10 @@ struct UserConfig implements cells.Handle<UserConfig> {
             if r.OwnerHash() != "" {
                 kf.SetString(group, "Owner", r.OwnerHash())
             }
-            const got = values.WriteFile(values.JoinPath([strings.Copy(devicesDir), r.IdValue() + ".pem"]), values.OctetsOfText(r.Certificate())) else fault { return .Err(fault) }
+            const got = values.WritePrivateFile(values.JoinPath([strings.Copy(devicesDir), r.IdValue() + ".pem"]), values.OctetsOfText(r.Certificate())) else fault { return .Err(fault) }
         }
-        const got = values.WriteFile(values.JoinPath([self.Dir(), "nearby.ini"]), values.OctetsOfText(kf.ToData())) else fault { return .Err(fault) }
-        const got2 = values.WriteFile(values.JoinPath([self.Dir(), "commands.json"]), values.OctetsOfText(self.CommandsJson())) else fault { return .Err(fault) }
+        const got = values.WritePrivateFile(values.JoinPath([self.Dir(), "nearby.ini"]), values.OctetsOfText(kf.ToData())) else fault { return .Err(fault) }
+        const got2 = values.WritePrivateFile(values.JoinPath([self.Dir(), "commands.json"]), values.OctetsOfText(self.CommandsJson())) else fault { return .Err(fault) }
         .Ok(true)
     }
 

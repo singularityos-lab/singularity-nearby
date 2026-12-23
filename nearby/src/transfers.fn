@@ -236,13 +236,13 @@ fn NewFiles() Files {
 
 fn FilesStagingDir() String {
     const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "nearby", "incoming"])
-    discard values.MakeDirectories(dir)
+    discard values.MakePrivateDirectories(dir)
     return dir
 }
 
 fn FilesIconDir() String {
     const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "nearby", "icons"])
-    discard values.MakeDirectories(dir)
+    discard values.MakePrivateDirectories(dir)
     return dir
 }
 
