@@ -810,7 +810,7 @@ fn AppCastContext(kind String, sender String, receiver String, transfer String, 
 }
 
 fn AppCastHostPort(addr InetAddress, port i32) String {
-    return "[" + addr.ToText() + "]:" + format.I32(port) if addr.IsV6().Same(true) else addr.ToText() + ":" + format.I32(port)
+    return "[" + addr.ToText() + "]:" + format.I32(port) if addr.IsV6() else addr.ToText() + ":" + format.I32(port)
 }
 
 fn AppCastParse(text String) jsondoc.Object {
@@ -834,7 +834,7 @@ fn AppCastParse(text String) jsondoc.Object {
 }
 
 fn AppCastEncode(b jsondoc.Builder) String {
-    const gen = jsondoc.NewGenerator()
+    var gen = jsondoc.NewGenerator()
     gen.SetRoot(b.GetRoot())
     return gen.ToData()
 }

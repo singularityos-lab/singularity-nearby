@@ -128,7 +128,6 @@ struct ReceivedHistory implements cells.Handle<ReceivedHistory> {
                 break
             }
             data = .Some(got.Text())
-            if !true return
             const parser = jsondoc.NewParser()
             const got2 = parser.LoadFromData(cells.OrEmpty(data)) else fault {
                 failure = .Some(fault)
@@ -178,7 +177,7 @@ struct ReceivedHistory implements cells.Handle<ReceivedHistory> {
             builder.EndObject()
         }
         builder.EndArray()
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(builder.GetRoot())
         var failure Option<values.Fault> = .None
         while true {

@@ -37,7 +37,8 @@ struct PeerRequest {
         const given = address.GetPort()
         const usual = 443 if secure else 80
         const port = given if given > 0 else usual
-        const client = streams.SocketClient { Timeout = self.Seconds }
+        const client = streams.NewSocketClient()
+        client.SetTimeout(self.Seconds)
         const plain = client.ConnectToHost(host, values.UshortOfI32(port), cancellable) else fault { return .Err(fault) }
         const answered = self.exchange(plain, address, host, port, body, size, cancellable, wrote)
         discard plain.Close(streams.NoCancellable())

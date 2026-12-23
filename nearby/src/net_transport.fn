@@ -813,9 +813,9 @@ struct InternetTransport implements cells.Handle<InternetTransport> {
         for peer in self.Peers().Values().Items() {
             arr.AddObjectElement(peer.ToJson())
         }
-        const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Array)
         node.SetArray(arr)
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(node)
         var failure Option<values.Fault> = .None
         while true {

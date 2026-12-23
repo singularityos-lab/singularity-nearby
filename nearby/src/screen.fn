@@ -558,7 +558,7 @@ struct SintyScreen implements cells.Handle<SintyScreen> {
             self.Stop(d)
             const peer = self.Route().Call(d)
             if peer.IsNull() return
-            const address = "[" + peer.ToText() + "]:" + format.I32(port) if peer.IsV6().Same(true) else peer.ToText() + ":" + format.I32(port)
+            const address = "[" + peer.ToText() + "]:" + format.I32(port) if peer.IsV6() else peer.ToText() + ":" + format.I32(port)
             const got2 = streams.NewSubprocess(cells.TextsOf([self.Binary(), "-window", "-state", self.State(), "-core", strings.Copy(address), "-name", self.OwnName().Call(), "-layout", SintyScreenKeyboardLayout()]), 0) else fault {
                 failure = .Some(fault)
                 break

@@ -42,7 +42,6 @@ fn serveOn(link appcore.BusLink, config UserConfig, system SystemConfig) Result<
 }
 
 fn main(args [String]) i32 {
-    values.UseLocale()
     i18n.SetLocale("singularity-nearby", i18n.ProgramLocaleDirectory())
     const given = cells.TextsOf(args)
     if given.Size() == 3 && given.At(1) == "--join" { return OpenLink(given.At(2)) }

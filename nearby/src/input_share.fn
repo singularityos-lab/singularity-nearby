@@ -423,7 +423,7 @@ struct InputShare implements cells.Handle<InputShare> {
             self.ApplyState(d.IdValue(), "offline")
             return
         }
-        const core = "[" + addr.ToText() + "]:" + format.I32(p.Port()) if addr.IsV6().Same(true) else addr.ToText() + ":" + format.I32(p.Port())
+        const core = "[" + addr.ToText() + "]:" + format.I32(p.Port()) if addr.IsV6() else addr.ToText() + ":" + format.I32(p.Port())
         if self.Helper().IsNull() {
             p.SetAddress("")
             return
@@ -708,7 +708,7 @@ struct InputShare implements cells.Handle<InputShare> {
             b.EndObject()
         }
         b.EndObject()
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(b.GetRoot())
         gen.SetPretty(true)
         var failure Option<values.Fault> = .None
@@ -782,7 +782,7 @@ fn InputShareSides() cells.List<String> { inputShareSidesKept.With(fn(value cell
 fn InputShareFile() String { "input-places.json" }
 
 fn InputShareQuote(s String) String {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Value)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Value)
     node.SetString(s)
     return jsondoc.ToString(node, false)
 }

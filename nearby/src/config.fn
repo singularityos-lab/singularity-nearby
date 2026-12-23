@@ -224,11 +224,9 @@ struct SystemConfig implements cells.Handle<SystemConfig> {
                 break
             }
             chassis = .Some(got.Text())
-            if true {
-                const t = numeric.ParseInt(cells.Strip(cells.OrEmpty(chassis)))
-                if t == 8 || t == 9 || t == 10 || t == 14 || t == 31 || t == 32 return "laptop"
-                if t == 30 return "tablet"
-            }
+            const t = numeric.ParseInt(cells.Strip(cells.OrEmpty(chassis)))
+            if t == 8 || t == 9 || t == 10 || t == 14 || t == 31 || t == 32 return "laptop"
+            if t == 30 return "tablet"
             break
         }
         match failure {
@@ -657,9 +655,7 @@ struct UserConfig implements cells.Handle<UserConfig> {
             var pem Option<String> = .None
             const got4 = values.ReadFile(certPath) else fault { return .Err(fault) }
             pem = .Some(got4.Text())
-            if true {
-                r.SetCertificate(cells.OrEmpty(pem))
-            }
+            r.SetCertificate(cells.OrEmpty(pem))
             if r.Certificate() != "" {
                 self.Trusted().Set(strings.Copy(id), r.Clone())
             }
@@ -723,7 +719,6 @@ struct UserConfig implements cells.Handle<UserConfig> {
                 break
             }
             data = .Some(got.Text())
-            if !true return
             const parser = jsondoc.NewParser()
             const got2 = parser.LoadFromData(cells.OrEmpty(data)) else fault {
                 failure = .Some(fault)
@@ -749,9 +744,9 @@ struct UserConfig implements cells.Handle<UserConfig> {
             entry.SetStringMember("command", c.Command())
             obj.SetObjectMember(c.Key(), entry)
         }
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(obj)
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(node)
         return gen.ToData()
     }

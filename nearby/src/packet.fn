@@ -62,9 +62,9 @@ struct Packet implements cells.Handle<Packet> {
             info.SetIntMember("port", i64.From(self.PayloadPort()))
             root.SetObjectMember("payloadTransferInfo", info)
         }
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(root)
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(node)
         return gen.ToData() + "\n"
     }

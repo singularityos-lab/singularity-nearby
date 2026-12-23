@@ -13,7 +13,7 @@ extern c fn datagramBroadcast(descriptor i32, on i32) i32 as nearby_datagram_bro
 extern c fn datagramMulticast(descriptor i32, loopback i32, ttl i32) i32 as nearby_datagram_multicast
 extern c fn datagramJoin(descriptor i32, group *const u8, name *const u8) i32 as nearby_datagram_join
 extern c fn datagramSend(descriptor i32, address *const u8, port u16, data *const u8, size u64) i32 as nearby_datagram_send
-extern c fn datagramReceive(descriptor i32, data *u8, room u64, &sender *u8) i64 as nearby_datagram_receive
+extern c fn datagramReceive(descriptor i32, data *u8, room u64, sender **u8) i64 as nearby_datagram_receive
 extern c fn socketPair(&first i32, &second i32) i32 as nearby_socket_pair
 extern c fn socketRead(descriptor i32, data *u8, room u64) i64 as nearby_socket_read
 extern c fn socketWrite(descriptor i32, data *const u8, size u64) i64 as nearby_socket_write
@@ -165,7 +165,7 @@ struct NetSocket implements cells.Handle<NetSocket> {
         // SAFETY: the room is that of the buffer and the name of the sender is freed once.
         unsafe {
             var name = null<*u8>()
-            count = datagramReceive(self.descriptor(), pointerCast<*u8>(data.Data()), values.UlongOfI32(room), &name)
+            count = datagramReceive(self.descriptor(), pointerCast<*u8>(data.Data()), values.UlongOfI32(room), addressOf(name))
             if count >= 0 { sender = texts.TextFromMalloc(name) }
         }
         if count < 0 { return .None }

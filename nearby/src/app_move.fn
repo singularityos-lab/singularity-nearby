@@ -331,7 +331,7 @@ struct AppMove implements cells.Handle<AppMove> {
     fn Exports(self, name String, appId String) bool {
         var failure Option<values.Fault> = .None
         while true {
-            const got = self.Bus().CallWith(name, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface())])), "(a{sv})", 1, 2000) else fault {
+            const got = self.Bus().CallRunning(name, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface())])), "(a{sv})", 2000) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -357,7 +357,7 @@ struct AppMove implements cells.Handle<AppMove> {
         var failure Option<values.Fault> = .None
         while true {
             const target = self.Address(appId)
-            const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "Get", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface()), appcore.VariantString("Available")])), "(v)", 1, 2000) else fault {
+            const got = self.Bus().CallRunning(target, AppMoveObjectPath(appId), "org.freedesktop.DBus.Properties", "Get", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(AppMoveInterface()), appcore.VariantString("Available")])), "(v)", 2000) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -378,7 +378,7 @@ struct AppMove implements cells.Handle<AppMove> {
             return .Err(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "This app cannot move")))
         }
         const target = self.Address(appId)
-        const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Capture", appcore.NoVariant(), "(v)", 1, 30000) else fault { return .Err(fault) }
+        const got = self.Bus().CallRunning(target, AppMoveObjectPath(appId), AppMoveInterface(), "Capture", appcore.NoVariant(), "(v)", 30000) else fault { return .Err(fault) }
         const reply = got.Clone()
         const stateValue = reply.GetChildValue(0).GetVariant()
         if !stateValue.IsOfType("(usvasa(svvi))") {
@@ -502,7 +502,7 @@ struct AppMove implements cells.Handle<AppMove> {
         var failure Option<values.Fault> = .None
         while true {
             const target = self.Address(appId)
-            const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 1, 10000) else fault {
+            const got = self.Bus().CallRunning(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 10000) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -597,7 +597,7 @@ struct AppMove implements cells.Handle<AppMove> {
             }
             self.Seen().Set(strings.Copy(key), now)
             const bundle = appcore.VariantFromBytes(AppMoveBundleType(), plain)
-            if !true {
+            if !bundle.IsNormalForm() {
                 failure = .Some(values.NewFault("Singularity.Nearby.NearbyError.FAILED", i18n.TrIn("singularity-nearby", "The app arrived damaged")))
                 break
             }
@@ -857,7 +857,7 @@ struct AppMove implements cells.Handle<AppMove> {
         if differences.Size() > 0 {
             var failure Option<values.Fault> = .None
             while true {
-                const got2 = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 1, 10000) else fault {
+                const got2 = self.Bus().CallRunning(target, AppMoveObjectPath(appId), AppMoveInterface(), "Release", appcore.NoVariant(), "", 10000) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -869,7 +869,7 @@ struct AppMove implements cells.Handle<AppMove> {
     }
 
     fn CallRestore(self, target String, appId String, stateValue appcore.Variant) Result<appcore.Variant, values.Fault> {
-        const got = self.Bus().CallWith(target, AppMoveObjectPath(appId), AppMoveInterface(), "Restore", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantVariant(stateValue)])), "(as)", 1, 120000) else fault { return .Err(fault) }
+        const got = self.Bus().CallRunning(target, AppMoveObjectPath(appId), AppMoveInterface(), "Restore", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantVariant(stateValue)])), "(as)", 120000) else fault { return .Err(fault) }
         return .Ok(got.Clone())
     }
 
@@ -1224,13 +1224,19 @@ struct MovePayload implements cells.Handle<MovePayload> {
     fn Serve(self, d Device, p Packet, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Serve(d, p, data, cancellable)
         const ways = self.sort.given() else { return .Err(noPayload()) }
-        cells.Read(ways, fn(held givenPayload) Result<bool, values.Fault> capture(d, p, data) { held.serve(d, p, data) })
+        cells.Read(ways, fn(held givenPayload) Result<bool, values.Fault> capture(d, p, data) {
+            const run = held.serve
+            run(d, p, data)
+        })
     }
 
     fn Fetch(self, d Device, p Packet, limit i64, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         if self.IsTlsMovePayload() return self.AsTlsMovePayload().Fetch(d, p, limit, cancellable)
         const ways = self.sort.given() else { return .Err(noPayload()) }
-        cells.Read(ways, fn(held givenPayload) Result<values.Octets, values.Fault> capture(d, p) { held.fetch(d, p) })
+        cells.Read(ways, fn(held givenPayload) Result<values.Octets, values.Fault> capture(d, p) {
+            const run = held.fetch
+            run(d, p)
+        })
     }
 
     fn AsTlsMovePayload(self) TlsMovePayload { self.sort.asTlsMovePayload(self) }

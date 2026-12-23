@@ -9,6 +9,7 @@ import sinty.numeric
 import sinty.platform
 import sinty.streams
 import sinty.values
+import sinty.websocket
 import sit
 import std.text as strings
 
@@ -918,9 +919,9 @@ struct ClipBox implements cells.Handle<ClipBox> {
         const now = values.RealMicros() / 1000
         o.SetIntMember("stamp", now)
         o.SetIntMember("expires", now + i64.From(minutes) * 60000)
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(o)
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(node)
         var failure Option<values.Fault> = .None
         while true {
@@ -947,8 +948,8 @@ struct ClipBox implements cells.Handle<ClipBox> {
         panic("not reached")
     }
 
-    fn OnMessage(self, typeValue i32, data values.Octets) void {
-        if !typeValue.Same(websocket.DataType.Binary) return
+    fn OnMessage(self, typeValue websocket.DataType, data values.Octets) void {
+        if typeValue != websocket.DataType.Binary return
         const d = data.Clone()
         if d.Size() < 8 + 28 return
         var failure Option<values.Fault> = .None

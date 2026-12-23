@@ -725,9 +725,9 @@ fn LocalSendNormalizeFingerprint(fp String) String {
 }
 
 fn LocalSendToJson(o jsondoc.Object) String {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
-    const gen = jsondoc.NewGenerator()
+    var gen = jsondoc.NewGenerator()
     gen.SetRoot(node)
     return gen.ToData()
 }

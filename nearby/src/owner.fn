@@ -204,7 +204,6 @@ struct Owner implements cells.Handle<Owner> {
                 break
             }
             data = .Some(got.Text())
-            if !true return
             break
         }
         match failure {

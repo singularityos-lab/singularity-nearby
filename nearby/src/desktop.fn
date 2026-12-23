@@ -334,7 +334,7 @@ fn DesktopBatteryLevel(&charging bool) i32 {
                 break
             }
             typeValue = .Some(got2.Text())
-            if !true || cells.Strip(cells.OrEmpty(typeValue)) != "Battery" continue
+            if cells.Strip(cells.OrEmpty(typeValue)) != "Battery" continue
             var cap Option<String> = .None
             var status Option<String> = .None
             const got3 = values.ReadFile(values.JoinPath([strings.Copy(basePath), "capacity"])) else fault {
@@ -342,17 +342,13 @@ fn DesktopBatteryLevel(&charging bool) i32 {
                 break
             }
             cap = .Some(got3.Text())
-            if true {
-                total = numeric.ParseInt(cells.Strip(cells.OrEmpty(cap)))
-            }
+            total = numeric.ParseInt(cells.Strip(cells.OrEmpty(cap)))
             const got4 = values.ReadFile(values.JoinPath([strings.Copy(basePath), "status"])) else fault {
                 failure = .Some(fault)
                 break
             }
             status = .Some(got4.Text())
-            if true {
-                charging = cells.Strip(cells.OrEmpty(status)) == "Charging" || cells.Strip(cells.OrEmpty(status)) == "Full"
-            }
+            charging = cells.Strip(cells.OrEmpty(status)) == "Charging" || cells.Strip(cells.OrEmpty(status)) == "Full"
             break
         }
         if !failure.IsNone() break

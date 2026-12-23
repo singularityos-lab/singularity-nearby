@@ -3119,7 +3119,7 @@ struct Service implements cells.Handle<Service> {
         return t
     }
 
-    fn OnTransferProgress(self, id String, done i64, total i64) void {
+    fn ownTransferProgress(self, id String, done i64, total i64) void {
         const t = self.FindTransfer(id)
         if t.IsNull() return
         t.SetDone(done)
@@ -3128,7 +3128,7 @@ struct Service implements cells.Handle<Service> {
         }
     }
 
-    fn OnTransferFinished(self, id String, ok bool, detail String) void {
+    fn ownTransferFinished(self, id String, ok bool, detail String) void {
         const t = self.FindTransfer(id)
         if t.IsNull() return
         t.SetState("done" if ok else "failed")
@@ -3324,9 +3324,9 @@ fn NewService(bus appcore.BusLink, config UserConfig, system SystemConfig) Resul
         owner7.EmitReceivedFilesChanged()
     })
     const owner8 = made.Clone()
-    discard made.OnTransferProgress(fn(value1 String, value2 i64, value3 i64) void capture($owner8) { discard owner8.OnTransferProgress(value1, value2, value3) })
+    discard made.OnTransferProgress(fn(value1 String, value2 i64, value3 i64) void capture($owner8) { discard owner8.ownTransferProgress(value1, value2, value3) })
     const owner9 = made.Clone()
-    discard made.OnTransferFinished(fn(value1 String, value2 bool, value3 String) void capture($owner9) { discard owner9.OnTransferFinished(value1, value2, value3) })
+    discard made.OnTransferFinished(fn(value1 String, value2 bool, value3 String) void capture($owner9) { discard owner9.ownTransferFinished(value1, value2, value3) })
     for r in config.Trusted().Values().Items() {
         const d = NewDevice(r.IdValue())
         d.SetRecord(r.Clone())

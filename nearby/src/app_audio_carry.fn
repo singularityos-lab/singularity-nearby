@@ -67,14 +67,12 @@ fn AppAudioCarryLoad() jsondoc.Object {
             break
         }
         text = .Some(got.Text())
-        if true {
-            const got2 = jsondoc.FromText(cells.OrEmpty(text)) else fault {
-                failure = .Some(fault)
-                break
-            }
-            const node = got2.Clone()
-            if !node.IsNull() && node.GetNodeType() == jsondoc.NodeType.Object return node.GetObject()
+        const got2 = jsondoc.FromText(cells.OrEmpty(text)) else fault {
+            failure = .Some(fault)
+            break
         }
+        const node = got2.Clone()
+        if !node.IsNull() && node.GetNodeType() == jsondoc.NodeType.Object return node.GetObject()
         break
     }
     match failure {
@@ -101,7 +99,7 @@ fn AppAudioCarryExport(appId String) String {
             o.SetDoubleMember("max", source.GetDoubleMember("max"))
         }
         if o.GetSize() == 0 continue
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(o)
         return jsondoc.ToString(node, false)
     }
@@ -134,7 +132,7 @@ fn AppAudioCarryImport(appId String, text String) void {
             }
             apps.SetObjectMember(key, target)
         }
-        const outNode = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var outNode = jsondoc.NewNode(jsondoc.NodeType.Object)
         outNode.SetObject(root)
         discard values.MakeDirectories(values.DirectoryName(AppAudioCarryPath()))
         const done = values.WriteFile(AppAudioCarryPath(), values.OctetsOfText(jsondoc.ToString(outNode, true))) else fault {

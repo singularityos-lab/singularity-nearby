@@ -90,13 +90,13 @@ struct CollabPerson implements cells.Handle<CollabPerson> {
 
     fn ToVariant(self, providerName String) cells.Map<String, appcore.Variant> {
         const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        d.Set("id", self.IdValue())
-        d.Set("name", self.Name())
-        d.Set("device-type", self.DeviceType())
-        d.Set("icon", DeviceIconFor(self.DeviceType()))
-        d.Set("provider", self.Provider())
-        d.Set("provider-name", strings.Copy(providerName))
-        d.Set("sessions", self.Full())
+        d.Set("id", appcore.VariantString(self.IdValue()))
+        d.Set("name", appcore.VariantString(self.Name()))
+        d.Set("device-type", appcore.VariantString(self.DeviceType()))
+        d.Set("icon", appcore.VariantString(DeviceIconFor(self.DeviceType())))
+        d.Set("provider", appcore.VariantString(self.Provider()))
+        d.Set("provider-name", appcore.VariantString(strings.Copy(providerName)))
+        d.Set("sessions", appcore.VariantBoolean(self.Full()))
         return d
     }
 }
@@ -471,10 +471,6 @@ struct ExternalTransport implements cells.Handle<ExternalTransport> {
 
     fn SetCached(self, value cells.List<CollabPerson>) void { self.cell.Edit(fn(&data externalTransportData) void capture(value) { data.cached = value.Clone() }) }
 
-    fn IdValue(self) String {
-        return self.IdValue()
-    }
-
     fn DisplayName(self) String {
         return self.Name()
     }
@@ -489,7 +485,7 @@ struct ExternalTransport implements cells.Handle<ExternalTransport> {
             Ok(people): {
                 for person in people.Items() {
                     person.SetProvider(self.IdValue())
-                    list.Add(person)
+                    list.Add(person.Clone())
                 }
             }
             Err(e): { values.Debug("collab: provider " + self.IdValue() + ": " + e.Message) }
@@ -1093,7 +1089,7 @@ struct Collab implements cells.Handle<Collab> {
         for t in self.Transports().Items() {
             for p in t.People().Items() {
                 const v = p.ToVariant(t.DisplayName())
-                v.Set("id", t.IdValue() + ":" + p.IdValue())
+                v.Set("id", appcore.VariantString(t.IdValue() + ":" + p.IdValue()))
                 out.Add(v.Clone())
             }
         }
@@ -1104,10 +1100,10 @@ struct Collab implements cells.Handle<Collab> {
         var out = cells.Handles<cells.Map<String, appcore.Variant>>()
         for t in self.Transports().Items() {
             const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-            d.Set("id", t.IdValue())
-            d.Set("name", t.DisplayName())
-            d.Set("builtin", t.Builtin())
-            d.Set("people", t.People().Size())
+            d.Set("id", appcore.VariantString(t.IdValue()))
+            d.Set("name", appcore.VariantString(t.DisplayName()))
+            d.Set("builtin", appcore.VariantBoolean(t.Builtin()))
+            d.Set("people", appcore.VariantInt32(t.People().Size()))
             out.Add(d.Clone())
         }
         return .Ok(out.Copy())
@@ -1168,7 +1164,7 @@ struct Collab implements cells.Handle<Collab> {
         s.SetHost("")
         s.SetHostName(self.Service().Name())
         s.SetSnapshot(strings.Copy(snapshot))
-        s.SetAppBus(sender.Clone())
+        s.SetAppBus(strings.Copy(sender))
         self.Sessions().Set(s.IdValue(), s.Clone())
         if person != "" {
             var failure Option<values.Fault> = .None
@@ -1420,16 +1416,16 @@ struct Collab implements cells.Handle<Collab> {
         var out = cells.Handles<cells.Map<String, appcore.Variant>>()
         for peer in self.Net().All().Items() {
             const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-            d.Set("id", peer.IdValue())
-            d.Set("hosting", peer.Hosting())
-            d.Set("session", peer.Session())
-            d.Set("title", peer.Title())
-            d.Set("name", peer.Name())
-            d.Set("used", peer.Pin() != "")
-            d.Set("connected", peer.Open())
-            d.Set("relay", peer.Relay())
+            d.Set("id", appcore.VariantString(peer.IdValue()))
+            d.Set("hosting", appcore.VariantBoolean(peer.Hosting()))
+            d.Set("session", appcore.VariantString(peer.Session()))
+            d.Set("title", appcore.VariantString(peer.Title()))
+            d.Set("name", appcore.VariantString(peer.Name()))
+            d.Set("used", appcore.VariantBoolean(peer.Pin() != ""))
+            d.Set("connected", appcore.VariantBoolean(peer.Open()))
+            d.Set("relay", appcore.VariantString(peer.Relay()))
             if peer.Hosting() && peer.Pin() == "" {
-                d.Set("link", InternetTransportLinkFor(peer.Relay(), peer.Code()))
+                d.Set("link", appcore.VariantString(InternetTransportLinkFor(peer.Relay(), peer.Code())))
             }
             out.Add(d.Clone())
         }
@@ -1464,12 +1460,13 @@ struct Collab implements cells.Handle<Collab> {
         var out = cells.Handles<cells.Map<String, appcore.Variant>>()
         for s in self.Sessions().Values().Items() {
             const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-            d.Set("id", s.IdValue())
-            d.Set("kind", s.Kind())
-            d.Set("title", s.Title())
-            d.Set("role", s.Role())
-            d.Set("hosting", s.Hosting())
-            d.Set("host-name", self.Service().Name() if s.Hosting() else s.HostName())
+            d.Set("id", appcore.VariantString(s.IdValue()))
+            d.Set("kind", appcore.VariantString(s.Kind()))
+            d.Set("title", appcore.VariantString(s.Title()))
+            d.Set("role", appcore.VariantString(s.Role()))
+            d.Set("hosting", appcore.VariantBoolean(s.Hosting()))
+            const shown = self.Service().Name() if s.Hosting() else s.HostName()
+            d.Set("host-name", appcore.VariantString(shown))
             var names = cells.Texts()
             var ids = cells.Texts()
             const table = s.Peers()
@@ -1478,9 +1475,9 @@ struct Collab implements cells.Handle<Collab> {
                 ids.Add(strings.Copy(key))
                 names.Add(strings.Copy(entry))
             }
-            d.Set("people", names.Clone())
-            d.Set("people-ids", ids.Clone())
-            d.Set("reachable", s.Hosting() || !self.FindPerson(s.Host()).IsNull())
+            d.Set("people", appcore.VariantStrv(names.Clone()))
+            d.Set("people-ids", appcore.VariantStrv(ids.Clone()))
+            d.Set("reachable", appcore.VariantBoolean(s.Hosting() || !self.FindPerson(s.Host()).IsNull()))
             out.Add(d.Clone())
         }
         return .Ok(out.Copy())
@@ -1491,9 +1488,9 @@ struct Collab implements cells.Handle<Collab> {
         for i in range(self.LogHistory().Size() - 1, 0 - 1, -1) {
             const o = self.LogHistory().At(i)
             const d = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-            d.Set("time", o.GetIntMemberWithDefault("time", 0))
-            d.Set("incoming", o.GetBooleanMemberWithDefault("incoming", false))
-            d.Set("name", o.GetStringMemberWithDefault("name", ""))
+            d.Set("time", appcore.VariantInt64(o.GetIntMemberWithDefault("time", 0)))
+            d.Set("incoming", appcore.VariantBoolean(o.GetBooleanMemberWithDefault("incoming", false)))
+            d.Set("name", appcore.VariantString(o.GetStringMemberWithDefault("name", "")))
             d.Set("kind", o.GetStringMemberWithDefault("kind", ""))
             d.Set("title", o.GetStringMemberWithDefault("title", ""))
             d.Set("accepted", o.GetBooleanMemberWithDefault("accepted", true))
@@ -2096,7 +2093,7 @@ fn CollabMaxHistory() i32 { 100 }
 fn CollabMaxWhisper() i32 { 4 * 1024 * 1024 }
 
 fn CollabEncode(o jsondoc.Object) String {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
     return jsondoc.ToString(node, false)
 }

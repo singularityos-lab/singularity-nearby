@@ -8,6 +8,7 @@ import sinty.numeric
 import sinty.platform
 import sinty.streams
 import sinty.values
+import sinty.websocket
 import sit
 import std.format
 import std.text as strings
@@ -134,7 +135,7 @@ struct RelayClient implements cells.Handle<RelayClient> {
         body.SetMemberName("kind")
         body.AddStringValue(kind)
         body.EndObject()
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(body.GetRoot())
         msg.SetRequestBodyFromBytes("application/json", values.OctetsOfText(gen.ToData()))
         var failure Option<values.Fault> = .None
@@ -207,8 +208,8 @@ struct RelayClient implements cells.Handle<RelayClient> {
         self.SetRetry(numeric.MinInt(values.MulI32(self.Retry(), 2), RelayClientRetryMax()))
     }
 
-    fn OnMessage(self, typeValue i32, data values.Octets) void {
-        if typeValue.Same(websocket.DataType.Text) {
+    fn OnMessage(self, typeValue websocket.DataType, data values.Octets) void {
+        if typeValue == websocket.DataType.Text {
             const text = cells.Substring(data.Text(), 0, values.IntOfI64(i64.From(data.Size())))
             if text == "peer" {
                 self.OpenStream()
