@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "netif.h"
 
 #include <ifaddrs.h>

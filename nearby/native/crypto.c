@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "crypto.h"
 
 #include <string.h>

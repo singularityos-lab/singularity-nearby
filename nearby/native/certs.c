@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "certs.h"
 
 #include <gnutls/gnutls.h>

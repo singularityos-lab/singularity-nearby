@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "datagram.h"
 
 #include <arpa/inet.h>
