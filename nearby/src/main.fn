@@ -40,7 +40,7 @@ fn serveOn(link appcore.BusLink, config UserConfig, system SystemConfig) Result<
 
 /// Runs the service, or opens the link given with --join, and returns the status of the program.
 fn runProgram(given cells.List<String>) i32 {
-    if given.Size() == 3 && given.At(1) == "--join" { return OpenLink(given.At(2)) }
+    if given.Size() == 2 && given.At(0) == "--join" { return OpenLink(given.At(1)) }
     const system = SystemConfigLoad()
     if !system.Enabled() {
         values.Say("nearby: disabled in " + cells.Or(system.Source(), "nearby.conf"))
