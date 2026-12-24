@@ -70,7 +70,6 @@ fn runProgram(given cells.List<String>) i32 {
     discard sinty.WatchUnixSignal(terminateSignal(), fn() void capture($ended) { ended.Quit() })
     const stopped = loop.Clone()
     discard sinty.WatchUnixSignal(interruptSignal(), fn() void capture($stopped) { stopped.Quit() })
-    sinty.WatchContext()
     loop.Run()
     running.Collab().SaveNow()
     0
