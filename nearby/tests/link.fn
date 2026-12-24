@@ -29,7 +29,7 @@ fn makePair(own1 UserConfig, peer UserConfig) Result<tlsPair, values.Fault> {
     fibers.Start(fn() void capture($taken, $door, $mine) {
         const plain = door.Accept(streams.NoCancellable()) else { return }
         const secure = TlsHandshake(plain, true, mine, .None, streams.NoCancellable()) else { return }
-        taken.Set(secure)
+        taken.Set(secure.Clone())
     })
     const out = streams.NewSocketClient().Connect(streams.HostAddress("127.0.0.1", values.UshortOfI32(listener.Port())), streams.NoCancellable()) else fault { return .Err(fault) }
     const client = TlsHandshake(out, false, theirs, .None, streams.NoCancellable()) else fault { return .Err(fault) }
@@ -50,7 +50,7 @@ fn peerIdentity(peer UserConfig) Packet {
 
 fn linkTo(peer UserConfig, pair tlsPair) Link {
     const link = NewLink(peer.DeviceId(), pair.server, AddressFromText("127.0.0.1"), peerIdentity(peer))
-    link.Start()
+    link.Start(streams.NoInputStream())
     link
 }
 
@@ -61,10 +61,10 @@ test "a closed link forgets the device" {
     const pair = makePair(mine, peer) else { panic("nothing came back") }
     const link = linkTo(peer, pair)
     made.OnLink(link)
-    expect(made.GetDevice(peer.DeviceId()).IsOk())
+    expect(worked(made.GetDevice(peer.DeviceId())))
     link.Close()
     discard pair.client.Close(streams.NoCancellable())
-    expect(waitUntil(5000, fn() bool capture(made, peer) { !made.GetDevice(peer.DeviceId()).IsOk() }))
+    expect(waitUntil(5000, fn() bool capture(made, peer) { !worked(made.GetDevice(peer.DeviceId())) }))
 }
 
 test "a new link takes the place of the old one" {
@@ -80,8 +80,8 @@ test "a new link takes the place of the old one" {
     expect(!a.Open() && b.Open())
     discard first.client.Close(streams.NoCancellable())
     fibers.Sleep(100)
-    expect(made.GetDevice(peer.DeviceId()).IsOk())
+    expect(worked(made.GetDevice(peer.DeviceId())))
     b.Close()
     discard second.client.Close(streams.NoCancellable())
-    expect(waitUntil(5000, fn() bool capture(made, peer) { !made.GetDevice(peer.DeviceId()).IsOk() }))
+    expect(waitUntil(5000, fn() bool capture(made, peer) { !worked(made.GetDevice(peer.DeviceId())) }))
 }

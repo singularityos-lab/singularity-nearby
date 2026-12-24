@@ -192,9 +192,9 @@ fn makeScene() Result<scene, values.Fault> {
         NewScreenName(fn() String { "Laptop" }), NewScreenRoute(fn(d Device) InetAddress { AddressFromText("127.0.0.1") }),
         appcore.NoBusLink(), helper, values.JoinPath([strings.Copy(folder), "viewer"]))
     const wrong = world.Clone()
-    discard viewer.OnFailed(fn(d Device, message String) void capture($wrong) { wrong.Failures().Add(message) })
+    discard viewer.OnFailed(fn(d Device, message String) void capture($wrong) { wrong.Failures().Add(strings.Copy(message)) })
     const wrong2 = world.Clone()
-    discard core.OnFailed(fn(d Device, message String) void capture($wrong2) { wrong2.Failures().Add(message) })
+    discard core.OnFailed(fn(d Device, message String) void capture($wrong2) { wrong2.Failures().Add(strings.Copy(message)) })
     world.cell.Edit(fn(&data sceneData) void capture(core, viewer) {
         data.core = core.Clone()
         data.viewer = viewer.Clone()
@@ -233,7 +233,7 @@ test "screens are shown only with consent" {
     world.StopShowing()
 
     world.StartOver()
-    expect(world.Core().Offer(world.SeenByCore()).IsOk())
+    expect(worked(world.Core().Offer(world.SeenByCore())))
     const offered = world.Clone()
     expect(waitUntil(5000, fn() bool capture(offered) { offered.Showing() }))
     expect(world.ViewerAsked() == 1 && world.CoreAsked() == 0 && world.Admitted() == 1)

@@ -94,14 +94,14 @@ struct castWorld {
         const copy = PacketParse(p.Serialize()) else { panic("nothing came back") }
         fibers.Start(fn() void capture($to, $seen, $copy) {
             fibers.Yield()
-            to.Received().Add(copy)
+            to.Received().Add(copy.Clone())
             to.Cast().Handle(seen, copy)
         })
     }
 
     fn Make(self, name String, binary String) castSide {
         const config = NewUserConfig(values.JoinPath([strings.Copy(self.folder), strings.Copy(name), "nearby"]))
-        expect(config.Load().IsOk())
+        expect(worked(config.Load()))
         const side = castSide { cell = cells.NewCell(castSideData {
             config = config.Clone() cast = NoAppCast() deaf = false
             peers = cells.TextMap<Device>(fn(value Device) Device { value.Clone() }) received = cells.Handles<Packet>()
@@ -123,7 +123,7 @@ fn see(a castSide, b castSide, paired bool) void {
     d.Record().SetCertificate(b.Config().CertificatePem())
     d.SetPairState(if paired { PairState.Paired } else { PairState.None })
     d.SetIncoming(cells.TextsOf([AppCastOffer(), AppCastResult()]))
-    a.Peers().Set(b.Config().DeviceId(), d)
+    a.Peers().Set(b.Config().DeviceId(), d.Clone())
 }
 
 /// Starts showing an app; the text becomes "done" or what went wrong.
@@ -183,7 +183,7 @@ test "an app is shown only by the paired device it was sealed for" {
     discard platform.SetEnvironment("WAYLAND_DISPLAY", "cast-test", true)
     const world = castWorld { folder = testFolder("nearby-cast") sides = cells.TextMap<castSide>(fn(value castSide) castSide { value.Clone() }) }
     const binary = world.File("sinty-screen")
-    expect(values.WriteFile(binary, values.OctetsOfText(helperScript(world.folder))).IsOk())
+    expect(worked(values.WriteFile(binary, values.OctetsOfText(helperScript(world.folder)))))
     const allowed = streams.NewSubprocess(cells.TextsOf(["chmod", "755", strings.Copy(binary)]), 0) else { panic("nothing came back") }
     discard allowed.Wait(streams.NoCancellable())
     const laptop = world.Make("laptop", binary)
@@ -267,7 +267,7 @@ test "an app is shown only by the paired device it was sealed for" {
     expect(strings.StartsWith(held.Get(), "failed") && world.Lines("serve.stdin") == before && !world.Serving())
     studio.SetDeaf(false)
 
-    expect(values.WriteFile(world.File("fail"), values.NewOctets(0)).IsOk())
+    expect(worked(values.WriteFile(world.File("fail"), values.NewOctets(0))))
     expect(strings.StartsWith(runCast(laptop, studio), "failed"))
     fibers.Sleep(300)
     expect(!world.Serving())

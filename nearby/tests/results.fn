@@ -1,0 +1,9 @@
+package main
+
+/// Tells whether an operation went well.
+fn worked<T, E>(result Result<T, E>) bool {
+    match result {
+        Ok(_): true
+        Err(_): false
+    }
+}

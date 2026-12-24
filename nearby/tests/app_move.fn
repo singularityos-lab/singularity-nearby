@@ -77,7 +77,7 @@ fn textOfFile(path String) String {
 
 fn putFile(path String, text String) void {
     discard values.MakeDirectories(values.DirectoryName(path))
-    expect(values.WriteFile(path, values.OctetsOfText(text)).IsOk())
+    expect(worked(values.WriteFile(path, values.OctetsOfText(text))))
 }
 
 fn migrationXml() String {
@@ -228,7 +228,7 @@ fn meet(a moveSide, b moveSide, paired bool) void {
     d.Record().SetCertificate(b.Config().CertificatePem())
     d.SetPairState(if paired { PairState.Paired } else { PairState.None })
     d.SetIncoming(cells.TextsOf([AppMoveOffer(), AppMoveResult()]))
-    a.Peers().Set(b.Key(), d)
+    a.Peers().Set(b.Key(), d.Clone())
 }
 
 /// Moves the app and says what went wrong, or nothing.
@@ -265,7 +265,7 @@ fn offerRaw(from moveSide, to moveSide, transfer String, sealed values.Octets) v
 }
 
 fn sealBundle(from moveSide, to moveSide, transfer String, stamp i64, files appcore.Variant) values.Octets {
-    const bundle = results([appcore.VariantUint32(AppMoveVersion()), appcore.VariantString(moveApp()), appcore.VariantVariant(from.State()), files])
+    const bundle = results([appcore.VariantUint32(AppMoveVersion()), appcore.VariantString(moveApp()), appcore.VariantVariant(from.State()), files.Clone()])
     const context = AppMoveContext(from.Key(), to.Key(), transfer, moveApp())
     const plain = values.OctetsOfBytes(appcore.SintyVariant(bundle).DataAsBytes())
     const sealed = EnvelopeSeal(from.Config().PrivateKeyPem(), to.Config().CertificatePem(), context, stamp, plain) else { return values.NewOctets(0) }

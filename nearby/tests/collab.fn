@@ -28,15 +28,15 @@ test "only an invited person joins a session" {
     const session = together.Share("", "Note", "Private", "snapshot", "edit", ":1.0") else { panic("nothing came back") }
     giveAnswer(together, "other", session, true)
     expect(peopleIn(together, session) == 0)
-    expect(together.Invite(session, "lan:peer").IsOk())
+    expect(worked(together.Invite(session, "lan:peer")))
     giveAnswer(together, "other", session, true)
     expect(peopleIn(together, session) == 0)
     giveAnswer(together, "peer", session, true)
     expect(peopleIn(together, session) == 1)
-    expect(together.RemovePerson(session, "lan:peer").IsOk())
+    expect(worked(together.RemovePerson(session, "lan:peer")))
     giveAnswer(together, "peer", session, true)
     expect(peopleIn(together, session) == 0)
-    expect(together.Invite(session, "lan:peer").IsOk())
+    expect(worked(together.Invite(session, "lan:peer")))
     giveAnswer(together, "peer", session, false)
     giveAnswer(together, "peer", session, true)
     expect(peopleIn(together, session) == 0)
@@ -59,7 +59,7 @@ test "a whisper reaches the app and is not kept" {
     const made = testService() else { panic("nothing came back") }
     const together = made.Collab()
     const session = together.Share("", "Folder", "Shared", "snapshot", "view", ":1.0") else { panic("nothing came back") }
-    expect(together.Invite(session, "lan:peer").IsOk())
+    expect(worked(together.Invite(session, "lan:peer")))
     giveAnswer(together, "peer", session, true)
     const got = values.NewTextVar("")
     const heard = got.Clone()
@@ -80,10 +80,10 @@ test "a whisper reaches the app and is not kept" {
     w.SetStringMember("session", session)
     together.Lan().base.EmitReceived("stranger", w)
     expect(got.Get() == "")
-    expect(together.Whisper(session, "{\"chunk\":0}").IsOk())
+    expect(worked(together.Whisper(session, "{\"chunk\":0}")))
     var snapshot = ""
     var ops = cells.Texts()
-    expect(together.Replay(session, &snapshot, &ops).IsOk())
+    expect(worked(together.Replay(session, &snapshot, &ops)))
     expect(ops.Size() == 0)
     together.DisconnectHandler(id)
 }
