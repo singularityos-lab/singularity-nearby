@@ -6,6 +6,7 @@ import sinty.cells
 import sinty.fibers
 import sinty.i18n
 import sinty.values
+import sit
 
 fn terminateSignal() i32 { 15 }
 
@@ -37,9 +38,8 @@ fn serveOn(link appcore.BusLink, config UserConfig, system SystemConfig) Result<
     .Ok(made)
 }
 
-fn main(args [String]) i32 {
-    i18n.SetLocale("singularity-nearby", i18n.ProgramLocaleDirectory())
-    const given = cells.TextsOf(args)
+/// Runs the service, or opens the link given with --join, and returns the status of the program.
+fn runProgram(given cells.List<String>) i32 {
     if given.Size() == 3 && given.At(1) == "--join" { return OpenLink(given.At(2)) }
     const system = SystemConfigLoad()
     if !system.Enabled() {
@@ -70,7 +70,15 @@ fn main(args [String]) i32 {
     discard sinty.WatchUnixSignal(terminateSignal(), fn() void capture($ended) { ended.Quit() })
     const stopped = loop.Clone()
     discard sinty.WatchUnixSignal(interruptSignal(), fn() void capture($stopped) { stopped.Quit() })
+    sinty.WatchContext()
     loop.Run()
     running.Collab().SaveNow()
     0
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-nearby", i18n.ProgramLocaleDirectory())
+    const status = runProgram(cells.TextsOf(args))
+    sit.EndProcess(status)
+    status
 }
