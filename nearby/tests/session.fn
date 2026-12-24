@@ -12,7 +12,7 @@ fn testLink() Result<appcore.BusLink, values.Fault> {
     if cells.OrEmpty(values.EnvironmentText("NEARBY_TEST_BUS")) == "" {
         const launcher = streams.NewSubprocessLauncher(streams.StdoutPipe())
         launcher.SetDeathSignal(15)
-        const daemon = launcher.Spawnv(cells.TextsOf(["dbus-daemon", "--session", "--nofork", "--print-address"])) else fault { return .Err(fault) }
+        const daemon = launcher.Spawnv(testBusCommand()) else fault { return .Err(fault) }
         const line = daemon.StdoutPipe().ReadLine(streams.NoCancellable()) else fault { return .Err(fault) }
         const address = cells.OrEmpty(line)
         discard platform.SetEnvironment("DBUS_SESSION_BUS_ADDRESS", address, true)

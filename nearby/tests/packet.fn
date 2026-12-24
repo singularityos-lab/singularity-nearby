@@ -19,6 +19,17 @@ fn testFolder(name String) String {
     path
 }
 
+/// The command that starts a bus only for the tests and prints its address.
+fn testBusCommand() cells.List<String> {
+    const folder = testFolder("bus")
+    const settings = values.JoinPath([strings.Copy(folder), "bus.conf"])
+    const written = "<busconfig><type>session</type><listen>unix:dir=" + folder + "</listen><auth>EXTERNAL</auth><policy context=\"default\">" +
+        "<allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>"
+    const saved = values.WriteFile(settings, values.OctetsOfText(written)) else fault { panic(fault.Message) }
+    discard saved
+    cells.TextsOf(["dbus-daemon", "--config-file=" + settings, "--nofork", "--print-address"])
+}
+
 fn addName(data values.Octets, name String, tail [i32]) void {
     DnsNameWrite(data, name)
     data.AddAll(bytesOf(tail))
