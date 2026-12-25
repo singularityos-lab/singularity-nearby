@@ -9,8 +9,7 @@ Nearby service for the [Singularity Desktop Environment](https://github.com/sing
 ## Requirements
 
 - [Meson](https://mesonbuild.com/) >= 0.59
-- The Foundation compiler (`foundationc`)
-- [libsinty](https://github.com/singularityos-lab/libsinty) and [sit](https://github.com/singularityos-lab/sit), next to this repository in `libsinty-own`
+- The [Foundation SDK](https://github.com/mirkobrombin/foundation), which downloads sit and libsinty from the Foundation registry
 - gnutls
 
 ## Build & Install

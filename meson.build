@@ -174,6 +174,7 @@ if get_option('legacy_vala')
   endforeach
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'nearby', check: true)
   custom_target('singularity-nearby',
     output: 'singularity-nearby',
     command: [foundationc, 'build', meson.current_source_dir() / 'nearby',
