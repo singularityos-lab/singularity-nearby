@@ -2235,5 +2235,10 @@ fn CollabKindLabel(kind String) String {
     if kind == "Video" return i18n.TrIn("singularity-nearby", "a video")
     if kind == "Music" return i18n.TrIn("singularity-nearby", "some music")
     if kind == "Contacts" return i18n.TrIn("singularity-nearby", "an address book")
+    if kind == "Artwork" return i18n.TrIn("singularity-nearby", "an artwork")
+    if kind == "Pattern" return i18n.TrIn("singularity-nearby", "a design")
+    if kind == "Animation" return i18n.TrIn("singularity-nearby", "an animation")
+    if kind == "VideoProject" return i18n.TrIn("singularity-nearby", "a video project")
+    if kind == "AudioProject" return i18n.TrIn("singularity-nearby", "an audio project")
     return i18n.TrIn("singularity-nearby", "an item")
 }
