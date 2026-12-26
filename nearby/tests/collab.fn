@@ -3,6 +3,7 @@ package main
 import sinty.cells
 import sinty.jsondoc
 import sinty.values
+import sit
 import std.text as strings
 
 fn giveAnswer(together Collab, person String, session String, accepted bool) void {
@@ -40,6 +41,7 @@ test "only an invited person joins a session" {
     giveAnswer(together, "peer", session, false)
     giveAnswer(together, "peer", session, true)
     expect(peopleIn(together, session) == 0)
+    sit.CloseLoop()
 }
 
 test "a session remembers who was invited" {
@@ -53,6 +55,7 @@ test "a session remembers who was invited" {
     s.Pending().Add("lan:peer")
     const restored = CollabSessionFromJson(s.ToJson())
     expect(restored.Pending().Size() == 1 && restored.Pending().At(0) == "lan:peer")
+    sit.CloseLoop()
 }
 
 test "a whisper reaches the app and is not kept" {
@@ -86,6 +89,7 @@ test "a whisper reaches the app and is not kept" {
     expect(worked(together.Replay(session, &snapshot, &ops)))
     expect(ops.Size() == 0)
     together.DisconnectHandler(id)
+    sit.CloseLoop()
 }
 
 test "a message in several parts arrives whole, whatever the order" {
@@ -107,4 +111,5 @@ test "a message in several parts arrives whole, whatever the order" {
     together.Lan().Handle(from, first)
     expect(got.Get() == "peer:caffè insieme")
     together.Lan().base.DisconnectHandler(id)
+    sit.CloseLoop()
 }

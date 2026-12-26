@@ -7,6 +7,7 @@ import sinty.numeric
 import sinty.platform
 import sinty.streams
 import sinty.values
+import sit
 import std.format
 import std.text as strings
 
@@ -273,4 +274,5 @@ test "an app is shown only by the paired device it was sealed for" {
     expect(!world.Serving())
     laptop.Cast().StopAll()
     studio.Cast().StopAll()
+    sit.CloseLoop()
 }

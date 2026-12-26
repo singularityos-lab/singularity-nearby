@@ -5,6 +5,7 @@ import sinty.fibers
 import sinty.jsondoc
 import sinty.streams
 import sinty.values
+import sit
 
 struct tlsPair {
     server streams.IOStream
@@ -65,6 +66,7 @@ test "a closed link forgets the device" {
     link.Close()
     discard pair.client.Close(streams.NoCancellable())
     expect(waitUntil(5000, fn() bool capture(made, peer) { !worked(made.GetDevice(peer.DeviceId())) }))
+    sit.CloseLoop()
 }
 
 test "a new link takes the place of the old one" {
@@ -84,4 +86,5 @@ test "a new link takes the place of the old one" {
     b.Close()
     discard second.client.Close(streams.NoCancellable())
     expect(waitUntil(5000, fn() bool capture(made, peer) { !worked(made.GetDevice(peer.DeviceId())) }))
+    sit.CloseLoop()
 }

@@ -8,6 +8,7 @@ import sinty.jsondoc
 import sinty.platform
 import sinty.streams
 import sinty.values
+import sit
 import std.text as strings
 
 fn moveApp() String { "dev.sinty.MoveTest" }
@@ -295,6 +296,7 @@ test "documents of an app stay in the home folder" {
     for path in cells.TextsOf(["~/Documents/../../etc/passwd", "~/../x", "~/./x", "~//x", "~/", "~", "/etc/passwd", "Documents/x", "~user/x", "~/a/..", ""]).Items() {
         expect(AppMoveHomeRelative(path).IsNone())
     }
+    sit.CloseLoop()
 }
 
 test "an app moves only between paired devices and as it was" {
@@ -386,4 +388,5 @@ test "an app moves only between paired devices and as it was" {
     world.Reset()
     expect(runMove(phone, tablet) == "")
     expect(!tablet.Restored().IsNull() && tablet.Restored().Print(true) == phone.State().Print(true) && phone.Releases() == 1)
+    sit.CloseLoop()
 }

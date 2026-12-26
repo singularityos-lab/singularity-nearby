@@ -8,6 +8,7 @@ import sinty.jsondoc
 import sinty.platform
 import sinty.streams
 import sinty.values
+import sit
 import std.text as strings
 
 fn screenId() String { "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c" }
@@ -277,4 +278,5 @@ test "screens are shown only with consent" {
     expect(waitUntil(5000, fn() bool capture(second) { second.Admitted() == 2 }))
     expect(world.CoreAsked() == 2)
     expect(world.Failures().Size() == 0)
+    sit.CloseLoop()
 }
