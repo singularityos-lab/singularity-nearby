@@ -7,6 +7,7 @@ import sinty.i18n
 import sinty.platform
 import sinty.values
 import sit
+import std.shared
 import std.text as strings
 
 struct obexProgress {
@@ -27,7 +28,7 @@ struct obexReceived {
 }
 
 struct answerData {
-    run fn(bool) void
+    run shared.Shared<fn(bool) void>
 }
 
 struct Answer implements cells.Handle<Answer> {
@@ -41,17 +42,18 @@ struct Answer implements cells.Handle<Answer> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, ok bool) void { self.cell.With(fn(data answerData) void capture(ok) { runAnswer(data.run, ok) }) }
+    fn Call(self, ok bool) void {
+        const held = cells.Read(self.cell, fn(data answerData) shared.Shared<fn(bool) void> { data.run.Clone() })
+        held.With(fn(run fn(bool) void) void capture(ok) { run(ok) })
+    }
 }
 
 fn NoAnswer() Answer { Answer { cell = cells.NullCell<answerData>() } }
 
-fn NewAnswer($run fn(bool) void) Answer { Answer { cell = cells.NewCell<answerData>(answerData { run = run }) } }
-
-fn runAnswer(call fn(bool) void, ok bool) void { call(ok) }
+fn NewAnswer($run fn(bool) void) Answer { Answer { cell = cells.NewCell<answerData>(answerData { run = shared.New<fn(bool) void>($run) }) } }
 
 struct pushQuestionData {
-    run fn(String, String, String, i64, Answer) void
+    run shared.Shared<fn(String, String, String, i64, Answer) void>
 }
 
 struct PushQuestion implements cells.Handle<PushQuestion> {
@@ -65,14 +67,15 @@ struct PushQuestion implements cells.Handle<PushQuestion> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, transfer String, device String, filename String, size i64, answer Answer) void { self.cell.With(fn(data pushQuestionData) void capture(transfer, device, filename, size, answer) { runPushQuestion(data.run, transfer, device, filename, size, answer) }) }
+    fn Call(self, transfer String, device String, filename String, size i64, answer Answer) void {
+        const held = cells.Read(self.cell, fn(data pushQuestionData) shared.Shared<fn(String, String, String, i64, Answer) void> { data.run.Clone() })
+        held.With(fn(run fn(String, String, String, i64, Answer) void) void capture(transfer, device, filename, size, answer) { run(transfer, device, filename, size, answer) })
+    }
 }
 
 fn NoPushQuestion() PushQuestion { PushQuestion { cell = cells.NullCell<pushQuestionData>() } }
 
-fn NewPushQuestion($run fn(String, String, String, i64, Answer) void) PushQuestion { PushQuestion { cell = cells.NewCell<pushQuestionData>(pushQuestionData { run = run }) } }
-
-fn runPushQuestion(call fn(String, String, String, i64, Answer) void, transfer String, device String, filename String, size i64, answer Answer) void { call(transfer, device, filename, size, answer) }
+fn NewPushQuestion($run fn(String, String, String, i64, Answer) void) PushQuestion { PushQuestion { cell = cells.NewCell<pushQuestionData>(pushQuestionData { run = shared.New<fn(String, String, String, i64, Answer) void>($run) }) } }
 
 struct obexAgentData {
     obex weakObex

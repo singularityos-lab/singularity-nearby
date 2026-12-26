@@ -6,10 +6,11 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct progressFuncData {
-    run fn(i64, i64) void
+    run shared.Shared<fn(i64, i64) void>
 }
 
 struct ProgressFunc implements cells.Handle<ProgressFunc> {
@@ -23,14 +24,15 @@ struct ProgressFunc implements cells.Handle<ProgressFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, done i64, total i64) void { self.cell.With(fn(data progressFuncData) void capture(done, total) { runProgressFunc(data.run, done, total) }) }
+    fn Call(self, done i64, total i64) void {
+        const held = cells.Read(self.cell, fn(data progressFuncData) shared.Shared<fn(i64, i64) void> { data.run.Clone() })
+        held.With(fn(run fn(i64, i64) void) void capture(done, total) { run(done, total) })
+    }
 }
 
 fn NoProgressFunc() ProgressFunc { ProgressFunc { cell = cells.NullCell<progressFuncData>() } }
 
-fn NewProgressFunc($run fn(i64, i64) void) ProgressFunc { ProgressFunc { cell = cells.NewCell<progressFuncData>(progressFuncData { run = run }) } }
-
-fn runProgressFunc(call fn(i64, i64) void, done i64, total i64) void { call(done, total) }
+fn NewProgressFunc($run fn(i64, i64) void) ProgressFunc { ProgressFunc { cell = cells.NewCell<progressFuncData>(progressFuncData { run = shared.New<fn(i64, i64) void>($run) }) } }
 
 struct tlsData {
     made bool

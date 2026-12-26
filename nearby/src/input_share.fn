@@ -9,6 +9,7 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct inputSharePushed {
@@ -42,7 +43,7 @@ struct inputShareWindowDragged {
 }
 
 struct inputDevicesData {
-    run fn() cells.List<Device>
+    run shared.Shared<fn() cells.List<Device>>
 }
 
 struct InputDevices implements cells.Handle<InputDevices> {
@@ -56,14 +57,18 @@ struct InputDevices implements cells.Handle<InputDevices> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) cells.List<Device> { cells.Read(self.cell, fn(data inputDevicesData) cells.List<Device> { runInputDevices(data.run) }) }
+    fn Call(self) cells.List<Device> {
+        const held = cells.Read(self.cell, fn(data inputDevicesData) shared.Shared<fn() cells.List<Device>> { data.run.Clone() })
+        var given Option<cells.List<Device>> = .None
+        held.With(fn(run fn() cells.List<Device>) void capture(&given) { given = .Some(run()) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoInputDevices() InputDevices { InputDevices { cell = cells.NullCell<inputDevicesData>() } }
 
-fn NewInputDevices($run fn() cells.List<Device>) InputDevices { InputDevices { cell = cells.NewCell<inputDevicesData>(inputDevicesData { run = run }) } }
-
-fn runInputDevices(call fn() cells.List<Device>) cells.List<Device> { call() }
+fn NewInputDevices($run fn() cells.List<Device>) InputDevices { InputDevices { cell = cells.NewCell<inputDevicesData>(inputDevicesData { run = shared.New<fn() cells.List<Device>>($run) }) } }
 
 struct inputPlaceData {
     output String

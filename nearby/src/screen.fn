@@ -8,6 +8,7 @@ import sinty.jsondoc
 import sinty.streams
 import sinty.values
 import std.format
+import std.shared
 import std.text as strings
 
 struct sintyScreenFailed {
@@ -24,7 +25,7 @@ struct sintyScreenInputAdmitted {
 }
 
 struct screenSendData {
-    run fn(Device, Packet) void
+    run shared.Shared<fn(Device, Packet) void>
 }
 
 struct ScreenSend implements cells.Handle<ScreenSend> {
@@ -38,17 +39,18 @@ struct ScreenSend implements cells.Handle<ScreenSend> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data screenSendData) void capture(d, p) { runScreenSend(data.run, d, p) }) }
+    fn Call(self, d Device, p Packet) void {
+        const held = cells.Read(self.cell, fn(data screenSendData) shared.Shared<fn(Device, Packet) void> { data.run.Clone() })
+        held.With(fn(run fn(Device, Packet) void) void capture(d, p) { run(d, p) })
+    }
 }
 
 fn NoScreenSend() ScreenSend { ScreenSend { cell = cells.NullCell<screenSendData>() } }
 
-fn NewScreenSend($run fn(Device, Packet) void) ScreenSend { ScreenSend { cell = cells.NewCell<screenSendData>(screenSendData { run = run }) } }
-
-fn runScreenSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+fn NewScreenSend($run fn(Device, Packet) void) ScreenSend { ScreenSend { cell = cells.NewCell<screenSendData>(screenSendData { run = shared.New<fn(Device, Packet) void>($run) }) } }
 
 struct screenAskData {
-    run fn(String, String, String, NotificationAction) void
+    run shared.Shared<fn(String, String, String, NotificationAction) void>
 }
 
 struct ScreenAsk implements cells.Handle<ScreenAsk> {
@@ -62,17 +64,18 @@ struct ScreenAsk implements cells.Handle<ScreenAsk> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, summary String, body String, allow String, answer NotificationAction) void { self.cell.With(fn(data screenAskData) void capture(summary, body, allow, answer) { runScreenAsk(data.run, summary, body, allow, answer) }) }
+    fn Call(self, summary String, body String, allow String, answer NotificationAction) void {
+        const held = cells.Read(self.cell, fn(data screenAskData) shared.Shared<fn(String, String, String, NotificationAction) void> { data.run.Clone() })
+        held.With(fn(run fn(String, String, String, NotificationAction) void) void capture(summary, body, allow, answer) { run(summary, body, allow, answer) })
+    }
 }
 
 fn NoScreenAsk() ScreenAsk { ScreenAsk { cell = cells.NullCell<screenAskData>() } }
 
-fn NewScreenAsk($run fn(String, String, String, NotificationAction) void) ScreenAsk { ScreenAsk { cell = cells.NewCell<screenAskData>(screenAskData { run = run }) } }
-
-fn runScreenAsk(call fn(String, String, String, NotificationAction) void, summary String, body String, allow String, answer NotificationAction) void { call(summary, body, allow, answer) }
+fn NewScreenAsk($run fn(String, String, String, NotificationAction) void) ScreenAsk { ScreenAsk { cell = cells.NewCell<screenAskData>(screenAskData { run = shared.New<fn(String, String, String, NotificationAction) void>($run) }) } }
 
 struct screenNameData {
-    run fn() String
+    run shared.Shared<fn() String>
 }
 
 struct ScreenName implements cells.Handle<ScreenName> {
@@ -86,17 +89,21 @@ struct ScreenName implements cells.Handle<ScreenName> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) String { cells.Read(self.cell, fn(data screenNameData) String { runScreenName(data.run) }) }
+    fn Call(self) String {
+        const held = cells.Read(self.cell, fn(data screenNameData) shared.Shared<fn() String> { data.run.Clone() })
+        var given Option<String> = .None
+        held.With(fn(run fn() String) void capture(&given) { given = .Some(run()) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoScreenName() ScreenName { ScreenName { cell = cells.NullCell<screenNameData>() } }
 
-fn NewScreenName($run fn() String) ScreenName { ScreenName { cell = cells.NewCell<screenNameData>(screenNameData { run = run }) } }
-
-fn runScreenName(call fn() String) String { call() }
+fn NewScreenName($run fn() String) ScreenName { ScreenName { cell = cells.NewCell<screenNameData>(screenNameData { run = shared.New<fn() String>($run) }) } }
 
 struct screenRouteData {
-    run fn(Device) InetAddress
+    run shared.Shared<fn(Device) InetAddress>
 }
 
 struct ScreenRoute implements cells.Handle<ScreenRoute> {
@@ -110,14 +117,18 @@ struct ScreenRoute implements cells.Handle<ScreenRoute> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device) InetAddress { cells.Read(self.cell, fn(data screenRouteData) InetAddress capture(d) { runScreenRoute(data.run, d) }) }
+    fn Call(self, d Device) InetAddress {
+        const held = cells.Read(self.cell, fn(data screenRouteData) shared.Shared<fn(Device) InetAddress> { data.run.Clone() })
+        var given Option<InetAddress> = .None
+        held.With(fn(run fn(Device) InetAddress) void capture(d, &given) { given = .Some(run(d)) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoScreenRoute() ScreenRoute { ScreenRoute { cell = cells.NullCell<screenRouteData>() } }
 
-fn NewScreenRoute($run fn(Device) InetAddress) ScreenRoute { ScreenRoute { cell = cells.NewCell<screenRouteData>(screenRouteData { run = run }) } }
-
-fn runScreenRoute(call fn(Device) InetAddress, d Device) InetAddress { call(d) }
+fn NewScreenRoute($run fn(Device) InetAddress) ScreenRoute { ScreenRoute { cell = cells.NewCell<screenRouteData>(screenRouteData { run = shared.New<fn(Device) InetAddress>($run) }) } }
 
 struct sintyScreenData {
     send ScreenSend

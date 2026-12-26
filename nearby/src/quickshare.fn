@@ -9,10 +9,11 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct stillWaitingData {
-    run fn() bool
+    run shared.Shared<fn() bool>
 }
 
 struct StillWaiting implements cells.Handle<StillWaiting> {
@@ -26,14 +27,18 @@ struct StillWaiting implements cells.Handle<StillWaiting> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) bool { cells.Read(self.cell, fn(data stillWaitingData) bool { runStillWaiting(data.run) }) }
+    fn Call(self) bool {
+        const held = cells.Read(self.cell, fn(data stillWaitingData) shared.Shared<fn() bool> { data.run.Clone() })
+        var given Option<bool> = .None
+        held.With(fn(run fn() bool) void capture(&given) { given = .Some(run()) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoStillWaiting() StillWaiting { StillWaiting { cell = cells.NullCell<stillWaitingData>() } }
 
-fn NewStillWaiting($run fn() bool) StillWaiting { StillWaiting { cell = cells.NewCell<stillWaitingData>(stillWaitingData { run = run }) } }
-
-fn runStillWaiting(call fn() bool) bool { call() }
+fn NewStillWaiting($run fn() bool) StillWaiting { StillWaiting { cell = cells.NewCell<stillWaitingData>(stillWaitingData { run = shared.New<fn() bool>($run) }) } }
 
 struct quickShareData {
     listener streams.SocketListener

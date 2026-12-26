@@ -7,10 +7,11 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct identityBuilderData {
-    run fn() Packet
+    run shared.Shared<fn() Packet>
 }
 
 struct IdentityBuilder implements cells.Handle<IdentityBuilder> {
@@ -24,17 +25,21 @@ struct IdentityBuilder implements cells.Handle<IdentityBuilder> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) Packet { cells.Read(self.cell, fn(data identityBuilderData) Packet { runIdentityBuilder(data.run) }) }
+    fn Call(self) Packet {
+        const held = cells.Read(self.cell, fn(data identityBuilderData) shared.Shared<fn() Packet> { data.run.Clone() })
+        var given Option<Packet> = .None
+        held.With(fn(run fn() Packet) void capture(&given) { given = .Some(run()) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoIdentityBuilder() IdentityBuilder { IdentityBuilder { cell = cells.NullCell<identityBuilderData>() } }
 
-fn NewIdentityBuilder($run fn() Packet) IdentityBuilder { IdentityBuilder { cell = cells.NewCell<identityBuilderData>(identityBuilderData { run = run }) } }
-
-fn runIdentityBuilder(call fn() Packet) Packet { call() }
+fn NewIdentityBuilder($run fn() Packet) IdentityBuilder { IdentityBuilder { cell = cells.NewCell<identityBuilderData>(identityBuilderData { run = shared.New<fn() Packet>($run) }) } }
 
 struct trustLookupData {
-    run fn(String) Option<String>
+    run shared.Shared<fn(String) Option<String>>
 }
 
 struct TrustLookup implements cells.Handle<TrustLookup> {
@@ -48,17 +53,21 @@ struct TrustLookup implements cells.Handle<TrustLookup> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, deviceId String) Option<String> { cells.Read(self.cell, fn(data trustLookupData) Option<String> capture(deviceId) { runTrustLookup(data.run, deviceId) }) }
+    fn Call(self, deviceId String) Option<String> {
+        const held = cells.Read(self.cell, fn(data trustLookupData) shared.Shared<fn(String) Option<String>> { data.run.Clone() })
+        var given Option<Option<String>> = .None
+        held.With(fn(run fn(String) Option<String>) void capture(deviceId, &given) { given = .Some(run(deviceId)) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoTrustLookup() TrustLookup { TrustLookup { cell = cells.NullCell<trustLookupData>() } }
 
-fn NewTrustLookup($run fn(String) Option<String>) TrustLookup { TrustLookup { cell = cells.NewCell<trustLookupData>(trustLookupData { run = run }) } }
-
-fn runTrustLookup(call fn(String) Option<String>, deviceId String) Option<String> { call(deviceId) }
+fn NewTrustLookup($run fn(String) Option<String>) TrustLookup { TrustLookup { cell = cells.NewCell<trustLookupData>(trustLookupData { run = shared.New<fn(String) Option<String>>($run) }) } }
 
 struct acceptPolicyData {
-    run fn(String, Packet) bool
+    run shared.Shared<fn(String, Packet) bool>
 }
 
 struct AcceptPolicy implements cells.Handle<AcceptPolicy> {
@@ -72,14 +81,18 @@ struct AcceptPolicy implements cells.Handle<AcceptPolicy> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, deviceId String, identity Packet) bool { cells.Read(self.cell, fn(data acceptPolicyData) bool capture(deviceId, identity) { runAcceptPolicy(data.run, deviceId, identity) }) }
+    fn Call(self, deviceId String, identity Packet) bool {
+        const held = cells.Read(self.cell, fn(data acceptPolicyData) shared.Shared<fn(String, Packet) bool> { data.run.Clone() })
+        var given Option<bool> = .None
+        held.With(fn(run fn(String, Packet) bool) void capture(deviceId, identity, &given) { given = .Some(run(deviceId, identity)) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoAcceptPolicy() AcceptPolicy { AcceptPolicy { cell = cells.NullCell<acceptPolicyData>() } }
 
-fn NewAcceptPolicy($run fn(String, Packet) bool) AcceptPolicy { AcceptPolicy { cell = cells.NewCell<acceptPolicyData>(acceptPolicyData { run = run }) } }
-
-fn runAcceptPolicy(call fn(String, Packet) bool, deviceId String, identity Packet) bool { call(deviceId, identity) }
+fn NewAcceptPolicy($run fn(String, Packet) bool) AcceptPolicy { AcceptPolicy { cell = cells.NewCell<acceptPolicyData>(acceptPolicyData { run = shared.New<fn(String, Packet) bool>($run) }) } }
 
 struct lanProviderData {
     tcp streams.SocketListener

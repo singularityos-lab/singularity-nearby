@@ -10,10 +10,11 @@ import sinty.values
 import sit
 import sit.gio
 import std.format
+import std.shared
 import std.text as strings
 
 struct sendProgressData {
-    run fn(i64, i64) void
+    run shared.Shared<fn(i64, i64) void>
 }
 
 struct SendProgress implements cells.Handle<SendProgress> {
@@ -27,14 +28,15 @@ struct SendProgress implements cells.Handle<SendProgress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, done i64, total i64) void { self.cell.With(fn(data sendProgressData) void capture(done, total) { runSendProgress(data.run, done, total) }) }
+    fn Call(self, done i64, total i64) void {
+        const held = cells.Read(self.cell, fn(data sendProgressData) shared.Shared<fn(i64, i64) void> { data.run.Clone() })
+        held.With(fn(run fn(i64, i64) void) void capture(done, total) { run(done, total) })
+    }
 }
 
 fn NoSendProgress() SendProgress { SendProgress { cell = cells.NullCell<sendProgressData>() } }
 
-fn NewSendProgress($run fn(i64, i64) void) SendProgress { SendProgress { cell = cells.NewCell<sendProgressData>(sendProgressData { run = run }) } }
-
-fn runSendProgress(call fn(i64, i64) void, done i64, total i64) void { call(done, total) }
+fn NewSendProgress($run fn(i64, i64) void) SendProgress { SendProgress { cell = cells.NewCell<sendProgressData>(sendProgressData { run = shared.New<fn(i64, i64) void>($run) }) } }
 
 struct foreignPeerData {
     id String

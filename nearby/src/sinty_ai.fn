@@ -8,6 +8,7 @@ import sinty.platform
 import sinty.streams
 import sinty.values
 import std.format
+import std.shared
 import std.text as strings
 
 struct sintyAiWake {
@@ -16,7 +17,7 @@ struct sintyAiWake {
 }
 
 struct sintyAiSendData {
-    run fn(Device, Packet) void
+    run shared.Shared<fn(Device, Packet) void>
 }
 
 struct SintyAiSend implements cells.Handle<SintyAiSend> {
@@ -30,14 +31,15 @@ struct SintyAiSend implements cells.Handle<SintyAiSend> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data sintyAiSendData) void capture(d, p) { runSintyAiSend(data.run, d, p) }) }
+    fn Call(self, d Device, p Packet) void {
+        const held = cells.Read(self.cell, fn(data sintyAiSendData) shared.Shared<fn(Device, Packet) void> { data.run.Clone() })
+        held.With(fn(run fn(Device, Packet) void) void capture(d, p) { run(d, p) })
+    }
 }
 
 fn NoSintyAiSend() SintyAiSend { SintyAiSend { cell = cells.NullCell<sintyAiSendData>() } }
 
-fn NewSintyAiSend($run fn(Device, Packet) void) SintyAiSend { SintyAiSend { cell = cells.NewCell<sintyAiSendData>(sintyAiSendData { run = run }) } }
-
-fn runSintyAiSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+fn NewSintyAiSend($run fn(Device, Packet) void) SintyAiSend { SintyAiSend { cell = cells.NewCell<sintyAiSendData>(sintyAiSendData { run = shared.New<fn(Device, Packet) void>($run) }) } }
 
 struct sintyAiData {
     send SintyAiSend

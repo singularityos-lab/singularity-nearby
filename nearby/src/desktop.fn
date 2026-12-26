@@ -6,10 +6,11 @@ import sinty.fibers
 import sinty.numeric
 import sinty.platform
 import sinty.values
+import std.shared
 import std.text as strings
 
 struct notificationActionData {
-    run fn(String) void
+    run shared.Shared<fn(String) void>
 }
 
 struct NotificationAction implements cells.Handle<NotificationAction> {
@@ -23,17 +24,18 @@ struct NotificationAction implements cells.Handle<NotificationAction> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, actionValue String) void { self.cell.With(fn(data notificationActionData) void capture(actionValue) { runNotificationAction(data.run, actionValue) }) }
+    fn Call(self, actionValue String) void {
+        const held = cells.Read(self.cell, fn(data notificationActionData) shared.Shared<fn(String) void> { data.run.Clone() })
+        held.With(fn(run fn(String) void) void capture(actionValue) { run(actionValue) })
+    }
 }
 
 fn NoNotificationAction() NotificationAction { NotificationAction { cell = cells.NullCell<notificationActionData>() } }
 
-fn NewNotificationAction($run fn(String) void) NotificationAction { NotificationAction { cell = cells.NewCell<notificationActionData>(notificationActionData { run = run }) } }
-
-fn runNotificationAction(call fn(String) void, actionValue String) void { call(actionValue) }
+fn NewNotificationAction($run fn(String) void) NotificationAction { NotificationAction { cell = cells.NewCell<notificationActionData>(notificationActionData { run = shared.New<fn(String) void>($run) }) } }
 
 struct notificationReplyData {
-    run fn(String) void
+    run shared.Shared<fn(String) void>
 }
 
 struct NotificationReply implements cells.Handle<NotificationReply> {
@@ -47,17 +49,18 @@ struct NotificationReply implements cells.Handle<NotificationReply> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, text String) void { self.cell.With(fn(data notificationReplyData) void capture(text) { runNotificationReply(data.run, text) }) }
+    fn Call(self, text String) void {
+        const held = cells.Read(self.cell, fn(data notificationReplyData) shared.Shared<fn(String) void> { data.run.Clone() })
+        held.With(fn(run fn(String) void) void capture(text) { run(text) })
+    }
 }
 
 fn NoNotificationReply() NotificationReply { NotificationReply { cell = cells.NullCell<notificationReplyData>() } }
 
-fn NewNotificationReply($run fn(String) void) NotificationReply { NotificationReply { cell = cells.NewCell<notificationReplyData>(notificationReplyData { run = run }) } }
-
-fn runNotificationReply(call fn(String) void, text String) void { call(text) }
+fn NewNotificationReply($run fn(String) void) NotificationReply { NotificationReply { cell = cells.NewCell<notificationReplyData>(notificationReplyData { run = shared.New<fn(String) void>($run) }) } }
 
 struct notificationClosedData {
-    run fn(u32) void
+    run shared.Shared<fn(u32) void>
 }
 
 struct NotificationClosed implements cells.Handle<NotificationClosed> {
@@ -71,14 +74,15 @@ struct NotificationClosed implements cells.Handle<NotificationClosed> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, reason u32) void { self.cell.With(fn(data notificationClosedData) void capture(reason) { runNotificationClosed(data.run, reason) }) }
+    fn Call(self, reason u32) void {
+        const held = cells.Read(self.cell, fn(data notificationClosedData) shared.Shared<fn(u32) void> { data.run.Clone() })
+        held.With(fn(run fn(u32) void) void capture(reason) { run(reason) })
+    }
 }
 
 fn NoNotificationClosed() NotificationClosed { NotificationClosed { cell = cells.NullCell<notificationClosedData>() } }
 
-fn NewNotificationClosed($run fn(u32) void) NotificationClosed { NotificationClosed { cell = cells.NewCell<notificationClosedData>(notificationClosedData { run = run }) } }
-
-fn runNotificationClosed(call fn(u32) void, reason u32) void { call(reason) }
+fn NewNotificationClosed($run fn(u32) void) NotificationClosed { NotificationClosed { cell = cells.NewCell<notificationClosedData>(notificationClosedData { run = shared.New<fn(u32) void>($run) }) } }
 
 struct notificationHandlersData {
     onAction NotificationAction

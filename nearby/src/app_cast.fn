@@ -8,6 +8,7 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct appCastStarted {
@@ -24,7 +25,7 @@ struct appCastFinished {
 }
 
 struct sourceFuncData {
-    run fn() bool
+    run shared.Shared<fn() bool>
 }
 
 struct SourceFunc implements cells.Handle<SourceFunc> {
@@ -38,17 +39,21 @@ struct SourceFunc implements cells.Handle<SourceFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) bool { cells.Read(self.cell, fn(data sourceFuncData) bool { runSourceFunc(data.run) }) }
+    fn Call(self) bool {
+        const held = cells.Read(self.cell, fn(data sourceFuncData) shared.Shared<fn() bool> { data.run.Clone() })
+        var given Option<bool> = .None
+        held.With(fn(run fn() bool) void capture(&given) { given = .Some(run()) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoSourceFunc() SourceFunc { SourceFunc { cell = cells.NullCell<sourceFuncData>() } }
 
-fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<sourceFuncData>(sourceFuncData { run = run }) } }
-
-fn runSourceFunc(call fn() bool) bool { call() }
+fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<sourceFuncData>(sourceFuncData { run = shared.New<fn() bool>($run) }) } }
 
 struct castAddressData {
-    run fn(Device) InetAddress
+    run shared.Shared<fn(Device) InetAddress>
 }
 
 struct CastAddress implements cells.Handle<CastAddress> {
@@ -62,14 +67,18 @@ struct CastAddress implements cells.Handle<CastAddress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device) InetAddress { cells.Read(self.cell, fn(data castAddressData) InetAddress capture(d) { runCastAddress(data.run, d) }) }
+    fn Call(self, d Device) InetAddress {
+        const held = cells.Read(self.cell, fn(data castAddressData) shared.Shared<fn(Device) InetAddress> { data.run.Clone() })
+        var given Option<InetAddress> = .None
+        held.With(fn(run fn(Device) InetAddress) void capture(d, &given) { given = .Some(run(d)) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoCastAddress() CastAddress { CastAddress { cell = cells.NullCell<castAddressData>() } }
 
-fn NewCastAddress($run fn(Device) InetAddress) CastAddress { CastAddress { cell = cells.NewCell<castAddressData>(castAddressData { run = run }) } }
-
-fn runCastAddress(call fn(Device) InetAddress, d Device) InetAddress { call(d) }
+fn NewCastAddress($run fn(Device) InetAddress) CastAddress { CastAddress { cell = cells.NewCell<castAddressData>(castAddressData { run = shared.New<fn(Device) InetAddress>($run) }) } }
 
 struct pendingData {
     callback SourceFunc

@@ -11,6 +11,7 @@ import sinty.streams
 import sinty.values
 import sit
 import std.format
+import std.shared
 import std.text as strings
 
 struct appMoveStarted {
@@ -38,7 +39,7 @@ struct appMoveArrived {
 }
 
 struct moveSendData {
-    run fn(Device, Packet) void
+    run shared.Shared<fn(Device, Packet) void>
 }
 
 struct MoveSend implements cells.Handle<MoveSend> {
@@ -52,17 +53,18 @@ struct MoveSend implements cells.Handle<MoveSend> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data moveSendData) void capture(d, p) { runMoveSend(data.run, d, p) }) }
+    fn Call(self, d Device, p Packet) void {
+        const held = cells.Read(self.cell, fn(data moveSendData) shared.Shared<fn(Device, Packet) void> { data.run.Clone() })
+        held.With(fn(run fn(Device, Packet) void) void capture(d, p) { run(d, p) })
+    }
 }
 
 fn NoMoveSend() MoveSend { MoveSend { cell = cells.NullCell<moveSendData>() } }
 
-fn NewMoveSend($run fn(Device, Packet) void) MoveSend { MoveSend { cell = cells.NewCell<moveSendData>(moveSendData { run = run }) } }
-
-fn runMoveSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+fn NewMoveSend($run fn(Device, Packet) void) MoveSend { MoveSend { cell = cells.NewCell<moveSendData>(moveSendData { run = shared.New<fn(Device, Packet) void>($run) }) } }
 
 struct moveRouteData {
-    run fn(Device) bool
+    run shared.Shared<fn(Device) bool>
 }
 
 struct MoveRoute implements cells.Handle<MoveRoute> {
@@ -76,14 +78,18 @@ struct MoveRoute implements cells.Handle<MoveRoute> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device) bool { cells.Read(self.cell, fn(data moveRouteData) bool capture(d) { runMoveRoute(data.run, d) }) }
+    fn Call(self, d Device) bool {
+        const held = cells.Read(self.cell, fn(data moveRouteData) shared.Shared<fn(Device) bool> { data.run.Clone() })
+        var given Option<bool> = .None
+        held.With(fn(run fn(Device) bool) void capture(d, &given) { given = .Some(run(d)) })
+        const answer = given else { panic("a call without an answer") }
+        answer
+    }
 }
 
 fn NoMoveRoute() MoveRoute { MoveRoute { cell = cells.NullCell<moveRouteData>() } }
 
-fn NewMoveRoute($run fn(Device) bool) MoveRoute { MoveRoute { cell = cells.NewCell<moveRouteData>(moveRouteData { run = run }) } }
-
-fn runMoveRoute(call fn(Device) bool, d Device) bool { call(d) }
+fn NewMoveRoute($run fn(Device) bool) MoveRoute { MoveRoute { cell = cells.NewCell<moveRouteData>(moveRouteData { run = shared.New<fn(Device) bool>($run) }) } }
 
 struct appMovePendingData {
     callback SourceFunc

@@ -11,6 +11,7 @@ import sinty.streams
 import sinty.values
 import sinty.websocket
 import sit
+import std.shared
 import std.text as strings
 
 struct clipBoxReceived {
@@ -20,7 +21,7 @@ struct clipBoxReceived {
 }
 
 struct bondSendData {
-    run fn(Device, Packet) void
+    run shared.Shared<fn(Device, Packet) void>
 }
 
 struct BondSend implements cells.Handle<BondSend> {
@@ -34,14 +35,15 @@ struct BondSend implements cells.Handle<BondSend> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, d Device, p Packet) void { self.cell.With(fn(data bondSendData) void capture(d, p) { runBondSend(data.run, d, p) }) }
+    fn Call(self, d Device, p Packet) void {
+        const held = cells.Read(self.cell, fn(data bondSendData) shared.Shared<fn(Device, Packet) void> { data.run.Clone() })
+        held.With(fn(run fn(Device, Packet) void) void capture(d, p) { run(d, p) })
+    }
 }
 
 fn NoBondSend() BondSend { BondSend { cell = cells.NullCell<bondSendData>() } }
 
-fn NewBondSend($run fn(Device, Packet) void) BondSend { BondSend { cell = cells.NewCell<bondSendData>(bondSendData { run = run }) } }
-
-fn runBondSend(call fn(Device, Packet) void, d Device, p Packet) void { call(d, p) }
+fn NewBondSend($run fn(Device, Packet) void) BondSend { BondSend { cell = cells.NewCell<bondSendData>(bondSendData { run = shared.New<fn(Device, Packet) void>($run) }) } }
 
 struct bondData {
     sender BondSend
