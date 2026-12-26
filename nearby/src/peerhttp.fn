@@ -141,7 +141,7 @@ fn readAnswerBody(input streams.InputStream, status i32, length i64, chunked boo
     if chunked {
         while true {
             const line = answerLine(input, cancellable) else fault { return .Err(fault) }
-            const size = values.ParseLong(cells.Split(line, ";", 0).At(0), 16)
+            const size = values.ParseLong(cells.Substring(line, 0, cells.IndexOf(line, ";", 0)), 16)
             if size <= 0 break
             if size > limit - i64.From(body.Size()) { return .Err(tooLong()) }
             const part = input.ReadExactly(values.IntOfI64(size), cancellable) else fault { return .Err(fault) }

@@ -713,6 +713,6 @@ fn SintyScreenModeInput() String { "input" }
 
 fn SintyScreenKeyboardLayout() String {
     const value = KeyboardLayoutSetting()
-    const first = cells.Strip(cells.Split(value, ",", 0).At(0))
+    const first = cells.Strip(cells.Substring(value, 0, cells.IndexOf(value, ",", 0)))
     first if first != "" else "us"
 }

@@ -287,7 +287,7 @@ fn joinEverywhere(socket NetSocket, group String, port u16, ttl i32) Result<bool
     socket.SetMulticast(true, ttl)
     var joined = false
     for entry in NetifList().Items() {
-        const name = cells.Split(entry, "\t", 0).At(0)
+        const name = cells.Substring(entry, 0, cells.IndexOf(entry, "\t", 0))
         match socket.Join(group, name) {
             Ok(done): { joined = joined || done }
             Err(fault): { values.Debug("nearby: join on " + name + ": " + fault.Message) }
