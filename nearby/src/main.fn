@@ -57,6 +57,10 @@ fn runProgram(given cells.List<String>) i32 {
         values.Warn("nearby: lost or could not own dev.sinty.Nearby")
         return 0
     }
+    if link.Bus().NameOwner("dev.sinty.Nearby") != "" {
+        values.Say("nearby: already running")
+        return 0
+    }
     const running = serveOn(link, config, system) else e {
         values.Warn("nearby: cannot start: " + e.Message)
         return 0
