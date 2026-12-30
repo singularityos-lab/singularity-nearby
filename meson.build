@@ -3,6 +3,9 @@ project('singularity-nearby', 'c',
   meson_version: '>= 0.59.0'
 )
 
+i18n = import('i18n')
+subdir('po')
+
 default_relay = get_option('default_relay')
 build_secrets = get_option('build_secrets')
 python3 = find_program('python3', required: false)

@@ -2,6 +2,8 @@
 Type=Application
 Name=Nearby
 Comment=Phone and nearby devices
+Comment[es]=Teléfono y dispositivos cercanos
+Comment[it]=Telefono e dispositivi vicini
 Icon=dev.sinty.Nearby
 Exec=@libexecdir@/singularity-nearby
 OnlyShowIn=Singularity;

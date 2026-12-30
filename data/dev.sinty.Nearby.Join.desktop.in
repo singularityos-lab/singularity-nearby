@@ -1,7 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Join with a Link
+Name[es]=Unirse con un enlace
+Name[it]=Partecipa con un link
 Comment=Open a Sinty invitation to work together
+Comment[es]=Abre una invitación de Sinty para trabajar en equipo
+Comment[it]=Apri un invito di Sinty a lavorare insieme
 Icon=dev.sinty.Nearby
 Exec=@libexecdir@/singularity-nearby --join %u
 MimeType=x-scheme-handler/sinty-join;

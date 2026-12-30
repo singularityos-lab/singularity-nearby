@@ -1,0 +1,629 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-nearby\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d archivo"
+msgstr[1] "%d archivos"
+
+#, c-format
+msgid "%d%% left"
+msgstr "Queda un %d%%"
+
+#, c-format
+msgid "%s (kept before %s arrived, %s)"
+msgstr "%s (guardado antes de que llegara %s, %s)"
+
+#, c-format
+msgid "%s (kept before %s arrived, %s, %d)"
+msgstr "%s (guardado antes de que llegara %s, %s, %d)"
+
+#, c-format
+msgid "%s Battery Low"
+msgstr "Batería de %s baja"
+
+#, c-format
+msgid "%s Invites You to Work Together"
+msgstr "%s te invita a trabajar en equipo"
+
+#, c-format
+msgid "%s Is Looking for This Computer"
+msgstr "%s está buscando este equipo"
+
+#, c-format
+msgid "%s Sent You %s"
+msgstr "%s te ha enviado %s"
+
+#, c-format
+msgid "%s Wants to Join"
+msgstr "%s quiere unirse"
+
+#, c-format
+msgid "%s Wants to Send You Files"
+msgstr "%s quiere enviarte archivos"
+
+#, c-format
+msgid "%s Wants to Send You Text"
+msgstr "%s quiere enviarte texto"
+
+#, c-format
+msgid "%s Wants to Send You a File"
+msgstr "%s quiere enviarte un archivo"
+
+#, c-format
+msgid "%s answered %u"
+msgstr "%s respondió %u"
+
+#, c-format
+msgid "%s arrived incomplete"
+msgstr "%s llegó incompleto"
+
+#, c-format
+msgid "%s asks for a PIN"
+msgstr "%s pide un PIN"
+
+#, c-format
+msgid "%s became shorter while sending"
+msgstr "%s se acortó durante el envío"
+
+#, c-format
+msgid "%s cancelled"
+msgstr "%s canceló"
+
+#, c-format
+msgid "%s cannot receive files over the internet"
+msgstr "%s no puede recibir archivos por internet"
+
+#, c-format
+msgid "%s cannot share its desktop"
+msgstr "%s no puede compartir su escritorio"
+
+#, c-format
+msgid "%s cannot show apps from this device"
+msgstr "%s no puede mostrar aplicaciones de este dispositivo"
+
+#, c-format
+msgid "%s cannot show this desktop"
+msgstr "%s no puede mostrar este escritorio"
+
+#, c-format
+msgid "%s cannot take apps from this device"
+msgstr "%s no puede recibir aplicaciones de este dispositivo"
+
+#, c-format
+msgid "%s cannot use this keyboard and pointer"
+msgstr "%s no puede usar este teclado ni este puntero"
+
+#, c-format
+msgid "%s closed the connection"
+msgstr "%s cerró la conexión"
+
+#, c-format
+msgid "%s could not open the app"
+msgstr "%s no pudo abrir la aplicación"
+
+#, c-format
+msgid "%s could not show the app"
+msgstr "%s no pudo mostrar la aplicación"
+
+#, c-format
+msgid "%s declined"
+msgstr "%s lo ha rechazado"
+
+#, c-format
+msgid "%s declined to join %s"
+msgstr "%s no quiso unirse a %s"
+
+#, c-format
+msgid "%s did not answer"
+msgstr "%s no respondió"
+
+#, c-format
+msgid "%s disconnected"
+msgstr "%s se ha desconectado"
+
+#, c-format
+msgid "%s does not accept files from you"
+msgstr "%s no acepta archivos tuyos"
+
+#, c-format
+msgid "%s is larger than announced"
+msgstr "%s es más grande de lo anunciado"
+
+#, c-format
+msgid "%s is not a document here"
+msgstr "%s no es un documento aquí"
+
+#, c-format
+msgid "%s is not a file"
+msgstr "%s no es un archivo"
+
+#, c-format
+msgid "%s is not available"
+msgstr "%s no está disponible"
+
+#, c-format
+msgid "%s is not connected"
+msgstr "%s no está conectado"
+
+#, c-format
+msgid "%s is not paired"
+msgstr "%s no está vinculado"
+
+#, c-format
+msgid "%s is outside your home folder and cannot move"
+msgstr "%s está fuera de tu carpeta personal y no se puede mover"
+
+#, c-format
+msgid "%s is receiving from someone else"
+msgstr "%s está recibiendo de otra persona"
+
+#, c-format
+msgid "%s offers its desktop to this device."
+msgstr "%s ofrece su escritorio a este dispositivo."
+
+#, c-format
+msgid "%s placed this desktop beside its screens. Its pointer and keyboard move here across the edge. This screen is not shared."
+msgstr "%s ha colocado este escritorio junto a sus pantallas. Su puntero y su teclado pasan aquí al cruzar el borde. Esta pantalla no se comparte."
+
+#, c-format
+msgid "%s refused %s"
+msgstr "%s rechazó %s"
+
+#, c-format
+msgid "%s refused the connection"
+msgstr "%s rechazó la conexión"
+
+#, c-format
+msgid "%s sees and controls this screen with its keyboard and pointer."
+msgstr "%s ve y controla esta pantalla con su teclado y su puntero."
+
+#, c-format
+msgid "%s sent you %s, but no installed app can open it."
+msgstr "%s te ha enviado %s, pero ninguna aplicación instalada puede abrir este contenido."
+
+#, c-format
+msgid "%s stopped answering"
+msgstr "%s dejó de responder"
+
+#, c-format
+msgid "%s stopped sharing %s"
+msgstr "%s ha dejado de compartir %s"
+
+#, c-format
+msgid "%s\nCode %s"
+msgstr "%s\nCódigo %s"
+
+msgid "A document arrived damaged"
+msgstr "Un documento llegó dañado"
+
+msgid "A name and a command are needed"
+msgstr "Se necesitan un nombre y un comando"
+
+msgid "A number and a message are needed"
+msgstr "Se necesitan un número y un mensaje"
+
+msgid "Accept"
+msgstr "Aceptar"
+
+msgid "Allow"
+msgstr "Permitir"
+
+msgid "Always Allow"
+msgstr "Permitir siempre"
+
+msgid "Android Device"
+msgstr "Dispositivo Android"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Bluetooth file transfer unavailable"
+msgstr "Transferencia de archivos por Bluetooth no disponible"
+
+msgid "Can't Open the Invitation"
+msgstr "No se puede abrir la invitación"
+
+#, c-format
+msgid "Can't Pair with %s"
+msgstr "No se puede vincular %s"
+
+msgid "Cancelled"
+msgstr "Cancelado"
+
+#, c-format
+msgid "Cannot Move %s to %s"
+msgstr "No se puede mover %s a %s"
+
+#, c-format
+msgid "Cannot Place %s Beside This Screen"
+msgstr "No se puede colocar %s junto a esta pantalla"
+
+#, c-format
+msgid "Cannot Share the Screen with %s"
+msgstr "No se puede compartir la pantalla con %s"
+
+#, c-format
+msgid "Cannot keep the copy of %s that is already here"
+msgstr "No se puede conservar la copia de %s que ya está aquí"
+
+#, c-format
+msgid "Check that %s shows the code %s."
+msgstr "Comprueba que %s muestra el código %s."
+
+msgid "Collaboration Ended"
+msgstr "Colaboración finalizada"
+
+msgid "Collaboration over the internet is turned off"
+msgstr "La colaboración por internet está desactivada"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Could Not Receive"
+msgstr "No se pudo recibir"
+
+#, c-format
+msgid "Could Not Receive %s"
+msgstr "No se pudo recibir %s"
+
+msgid "Couldn't restore the app exactly here"
+msgstr "No se pudo restaurar la aplicación aquí tal como estaba"
+
+msgid "Data out of order"
+msgstr "Datos desordenados"
+
+msgid "Decline"
+msgstr "Rechazar"
+
+msgid "Declined"
+msgstr "Rechazado"
+
+msgid "Dismiss to stop."
+msgstr "Descarta la notificación para detenerlo."
+
+#, c-format
+msgid "Edit %s together"
+msgstr "Editar %s en equipo"
+
+msgid "File"
+msgstr "Archivo"
+
+#, c-format
+msgid "From %s"
+msgstr "De %s"
+
+msgid "Guest"
+msgstr "Invitado"
+
+msgid "Incoming File over Bluetooth"
+msgstr "Archivo entrante por Bluetooth"
+
+msgid "Internet"
+msgstr "Internet"
+
+msgid "Invitation Declined"
+msgstr "Invitación rechazada"
+
+msgid "Invitation Opened"
+msgstr "Invitación abierta"
+
+#, c-format
+msgid "Let %s Use This Desktop?"
+msgstr "¿Permitir que %s use este escritorio?"
+
+#, c-format
+msgid "Link from %s"
+msgstr "Enlace de %s"
+
+msgid "Local Network"
+msgstr "Red local"
+
+msgid "LocalSend Device"
+msgstr "Dispositivo LocalSend"
+
+msgid "Nearby"
+msgstr "Nearby"
+
+#, c-format
+msgid "No device %s"
+msgstr "No hay ningún dispositivo %s"
+
+msgid "Not Now"
+msgstr "Ahora no"
+
+msgid "Not a screen position"
+msgstr "No es una posición de la pantalla"
+
+msgid "Nothing to send"
+msgstr "Nada que enviar"
+
+msgid "Only local files can be sent over Bluetooth"
+msgstr "Por Bluetooth solo se pueden enviar archivos locales"
+
+msgid "Open"
+msgstr "Abrir"
+
+#, c-format
+msgid "Opened your invitation link to “%s”. Let them in only if you sent it."
+msgstr "Ha abierto tu enlace de invitación a «%s». Permite el acceso solo si lo enviaste tú."
+
+msgid "Pair"
+msgstr "Vincular"
+
+#, c-format
+msgid "Pair with %s?"
+msgstr "¿Vincular con %s?"
+
+#, c-format
+msgid "Ping from %s"
+msgstr "Ping de %s"
+
+#, c-format
+msgid "Received %s"
+msgstr "Recibido: %s"
+
+msgid "Reply"
+msgstr "Responder"
+
+#, c-format
+msgid "Reply on %s"
+msgstr "Responde en %s"
+
+msgid "Show"
+msgstr "Mostrar"
+
+#, c-format
+msgid "Show %s Here?"
+msgstr "¿Mostrar %s aquí?"
+
+msgid "Show in Files"
+msgstr "Mostrar en Archivos"
+
+msgid "Sinty Device"
+msgstr "Dispositivo Sinty"
+
+msgid "Someone"
+msgstr "Alguien"
+
+msgid "Text"
+msgstr "Texto"
+
+#, c-format
+msgid "Text from %s"
+msgstr "Texto de %s"
+
+msgid "That notification is gone"
+msgstr "Esa notificación ya no está"
+
+msgid "The app arrived damaged"
+msgstr "La aplicación llegó dañada"
+
+msgid "The app arrived incomplete"
+msgstr "La aplicación llegó incompleta"
+
+msgid "The app cannot be shown on another device"
+msgstr "La aplicación no se puede mostrar en otro dispositivo"
+
+msgid "The app did not start here"
+msgstr "La aplicación no se inició aquí"
+
+msgid "The app is too large to move"
+msgstr "La aplicación es demasiado grande para moverla"
+
+msgid "The app sent the state of another app"
+msgstr "La aplicación envió el estado de otra aplicación"
+
+msgid "The app stopped"
+msgstr "La aplicación se ha detenido"
+
+msgid "The app transfer expired"
+msgstr "La transferencia de la aplicación ha caducado"
+
+msgid "The app tried to write outside your home folder"
+msgstr "La aplicación intentó escribir fuera de tu carpeta personal"
+
+msgid "The clocks of the two devices do not match."
+msgstr "Los relojes de los dos dispositivos no coinciden."
+
+msgid "The open documents are too large to move"
+msgstr "Los documentos abiertos son demasiado grandes para moverlos"
+
+#, c-format
+msgid "The other device did not accept %s"
+msgstr "El otro dispositivo no aceptó %s"
+
+msgid "The other device did not show the app"
+msgstr "El otro dispositivo no mostró la aplicación"
+
+msgid "The other device timed out"
+msgstr "El otro dispositivo no respondió a tiempo"
+
+msgid "The reply timed out"
+msgstr "La respuesta no llegó a tiempo"
+
+msgid "The screen helper failed"
+msgstr "El componente de pantalla ha fallado"
+
+msgid "The sender cancelled"
+msgstr "El remitente canceló"
+
+msgid "The sender stopped"
+msgstr "El remitente se detuvo"
+
+msgid "The transfer stopped"
+msgstr "La transferencia se interrumpió"
+
+msgid "This app cannot continue on another device."
+msgstr "Esta aplicación no puede continuar en otro dispositivo."
+
+msgid "This app cannot move"
+msgstr "Esta aplicación no se puede mover"
+
+msgid "This app is not installed here"
+msgstr "Esta aplicación no está instalada aquí"
+
+msgid "This app was already received"
+msgstr "Esta aplicación ya se había recibido"
+
+msgid "This device cannot show apps from another device"
+msgstr "Este dispositivo no puede mostrar aplicaciones de otro dispositivo"
+
+msgid "This device cannot show the app"
+msgstr "Este dispositivo no puede mostrar la aplicación"
+
+msgid "This device has no screen identity"
+msgstr "Este dispositivo no tiene identidad de pantalla"
+
+#, c-format
+msgid "This feature is off for %s"
+msgstr "Esta función está desactivada para %s"
+
+msgid "This is not a Sinty invitation link"
+msgstr "Esto no es un enlace de invitación de Sinty"
+
+msgid "This is your own invitation link"
+msgstr "Este es tu propio enlace de invitación"
+
+msgid "This move is already running"
+msgstr "Este traslado ya está en curso"
+
+msgid "This notification cannot be dismissed"
+msgstr "Esta notificación no se puede descartar"
+
+msgid "This notification takes no reply"
+msgstr "Esta notificación no admite respuesta"
+
+msgid "Transfer expired"
+msgstr "Transferencia caducada"
+
+#, c-format
+msgid "Unexpected reply from %s"
+msgstr "Respuesta inesperada de %s"
+
+#, c-format
+msgid "Unknown action %s"
+msgstr "Acción %s desconocida"
+
+#, c-format
+msgid "Unknown feature %s"
+msgstr "Función %s desconocida"
+
+#, c-format
+msgid "Unknown visibility %s"
+msgstr "Visibilidad %s desconocida"
+
+msgid "Unrecognized app state"
+msgstr "Estado de la aplicación no reconocido"
+
+msgid "Unrecognized reply from the other device"
+msgstr "Respuesta no reconocida del otro dispositivo"
+
+#, c-format
+msgid "Update this device to receive apps from %s"
+msgstr "Actualiza este dispositivo para recibir aplicaciones de %s"
+
+#, c-format
+msgid "Use the Keyboard and Pointer of %s Here?"
+msgstr "¿Usar aquí el teclado y el puntero de %s?"
+
+#, c-format
+msgid "View %s as it changes"
+msgstr "Ver %s mientras cambia"
+
+msgid "Waiting for the host to let you in."
+msgstr "Esperando a que el anfitrión te deje entrar."
+
+msgid "a PDF"
+msgstr "un PDF"
+
+msgid "a color"
+msgstr "un color"
+
+msgid "a database"
+msgstr "una base de datos"
+
+msgid "a design"
+msgstr "un diseño"
+
+msgid "a document"
+msgstr "un documento"
+
+msgid "a drawing"
+msgstr "un dibujo"
+
+msgid "a folder"
+msgstr "una carpeta"
+
+msgid "a formula"
+msgstr "una fórmula"
+
+msgid "a message"
+msgstr "un mensaje"
+
+msgid "a note"
+msgstr "una nota"
+
+msgid "a photo"
+msgstr "una foto"
+
+msgid "a presentation"
+msgstr "una presentación"
+
+msgid "a publication"
+msgstr "una publicación"
+
+msgid "a spreadsheet"
+msgstr "una hoja de cálculo"
+
+msgid "a task"
+msgstr "una tarea"
+
+msgid "a task list"
+msgstr "una lista de tareas"
+
+msgid "a trip plan"
+msgstr "un plan de viaje"
+
+msgid "a video"
+msgstr "un vídeo"
+
+msgid "a video project"
+msgstr "un proyecto de vídeo"
+
+msgid "a web page"
+msgstr "una página web"
+
+msgid "an address book"
+msgstr "una libreta de direcciones"
+
+msgid "an animation"
+msgstr "una animación"
+
+msgid "an artwork"
+msgstr "una ilustración"
+
+msgid "an audio project"
+msgstr "un proyecto de audio"
+
+msgid "an email"
+msgstr "un correo electrónico"
+
+msgid "an event"
+msgstr "un evento"
+
+msgid "an item"
+msgstr "un elemento"
+
+msgid "some code"
+msgstr "código"
+
+msgid "some music"
+msgstr "música"
